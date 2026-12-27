@@ -622,12 +622,12 @@ pub(crate) fn budget(limits: &Limits, mesh: &Mesh, graph: &NodeGraph, matrices: 
 /// A model that is one sector of a cyclic part ([`fieldcraft_model::CyclicSymmetry`]) is solved as
 /// the whole part, in static steps only (`crate::cyclic`).
 pub fn solve_static(model: &Model, step: Option<&str>, limits: &Limits) -> Result<StaticResult> {
-    solve_static_with_work(model,step,limits).map(|(r,_)|r)
+    solve_static_with_work(model, step, limits).map(|(r, _)| r)
 }
 
 /// Half the assembled load dotted into the solution, equal to strain energy
 /// for linear elasticity with homogeneous supports and no initial strains.
-pub fn solve_static_with_work(model:&Model,step:Option<&str>,limits:&Limits)->Result<(StaticResult,f64)> {
+pub fn solve_static_with_work(model: &Model, step: Option<&str>, limits: &Limits) -> Result<(StaticResult, f64)> {
     // A job cancelled before it starts stops here, before any setup work.
     fieldcraft_model::progress::check()?;
     let resolved = model.resolve_sector()?;
@@ -842,29 +842,32 @@ fn static_work(setup: &Setup<'_>, limits: &Limits) -> Result<(StaticResult, f64)
         }
     }
     let half_work = 0.5 * u.iter().zip(&f).map(|(a, b)| a * b).sum::<f64>();
-    Ok((StaticResult {
-        step: step.name.clone(),
-        nodes: mesh.labels.clone(),
-        displacement,
-        rotation,
-        reaction,
-        reaction_moment,
-        stress,
-        von_mises,
-        elements,
-        shells,
-        beams,
-        reference_points,
-        applied_total,
-        reaction_total,
-        stats: Stats { dofs: mesh.dofs(), equations: red.neq(), factor_entries: chol.entries(), lanczos_vectors: 0 },
-        warnings,
-        table_ranges,
-        temperature,
-        nonlinear: None,
-        contacts: Vec::new(),
-        plastic_strain: Vec::new(),
-    }, half_work))
+    Ok((
+        StaticResult {
+            step: step.name.clone(),
+            nodes: mesh.labels.clone(),
+            displacement,
+            rotation,
+            reaction,
+            reaction_moment,
+            stress,
+            von_mises,
+            elements,
+            shells,
+            beams,
+            reference_points,
+            applied_total,
+            reaction_total,
+            stats: Stats { dofs: mesh.dofs(), equations: red.neq(), factor_entries: chol.entries(), lanczos_vectors: 0 },
+            warnings,
+            table_ranges,
+            temperature,
+            nonlinear: None,
+            contacts: Vec::new(),
+            plastic_strain: Vec::new(),
+        },
+        half_work,
+    ))
 }
 
 struct ShiftInvert<'a> {

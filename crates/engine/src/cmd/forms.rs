@@ -4157,9 +4157,22 @@ pub const SOLVE_STATIC_GRID: &[Field] = &[
     MAX_FACTOR,
     THREADS,
 ];
-pub const NATIVE_HEX: &[Field] = &[above_zero("size", "Target element size", D::Length)
-    .help("Generate a conforming quadratic hex mesh using the design history. Independent of FEM seeds.")
-    .req()];
+pub const NATIVE_HEX: &[Field] = &[
+    above_zero("size", "Target element size", D::Length)
+        .help("Generate a conforming quadratic hex mesh using the design history. Independent of FEM seeds.")
+        .req(),
+    choice(
+        "resolve",
+        "Grading",
+        &[("uniform", "Uniform"), ("clamps", "Clamp edges"), ("reentrant", "Re-entrant edges"), ("edges", "Clamps and re-entrant edges")],
+    )
+    .def(r#""uniform""#),
+    reference("step", "Static step", C::Step)
+        .help("For clamp grading, use the fixed geometry faces on this step. Select a step when there are several."),
+    int("levels", "Edge levels", 1, 3)
+        .def("1")
+        .help("Each level quarters the nearest interval. Conformity propagates divisions across neighbours. Uniform ignores this value."),
+];
 pub const MESH_IGA: &[Field] = &[
     reference("step", "Static step", C::Step).help("Use cubic IGA on this step. Solve builds the spans on the original geometry.").req(),
     above_zero("spacing", "Knot spacing", D::Length)

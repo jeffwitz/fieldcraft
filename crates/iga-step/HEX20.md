@@ -67,3 +67,44 @@ All 38 mesh commands and eight IGA solves passed. The old CSV describes
 only unpartitioned input. The command now generates 20,816 and 129,168
 elements respectively. 10 and 62 slot elements have a scaled Jacobian
 below 0.2. These are integration checks, not convergence measurements.
+
+## Edge grading
+
+In the Trivariate Hex20 dialog use Uniform (the default), Clamp edges,
+Re-entrant edges or Clamps and re-entrant edges. Choose a static step
+for the clamp modes and use fully restrained geometry faces. One to
+three edge levels quarter the adjacent interval recursively. Choose
+the mesh method on the step for a Hex20 solve. An IGA step still uses
+its own knot settings. Imported B-rep does not enable these native modes.
+
+Detect changes in restraint across an exterior edge, and concavity
+from the two incident design tangents and outward normals. Mark each
+transverse strip at the appropriate end and propagate using directed
+corner pairs, including reversed parameterisations. This keeps both
+corners and midsides conforming. A division may cross many blocks and
+increase the aspect ratio. Inspect mesh quality after grading. The
+existing budget, ownership, orientation and element checks still apply.
+No change to the CAD solid or geometric tolerance. A failed operation
+leaves the previous mesh intact.
+
+The command data in [command-hex.csv](command-hex.csv) include host
+face resolution. Run the command example above on the 19 vertical
+exports. Use the same model with a fixed base, unit pressure on the
+shoulder, and a single inside edge level for the plate check.
+
+```sh
+cargo run -p fieldcraft-engine --example check -- grade "$HISTORY" F1:-z F3:bottom 6 reentrant 1 solve
+cargo test -p fieldcraft-engine --lib native_hex
+cargo test -p fieldcraft-iga-step --lib reverse_graded_strip
+```
+
+The plate check gave 3,744 elements, 47,736 free equations and
+0.000347907145 N mm. The automated SolidCraft to FieldCraft desktop
+check used both kinds of edges on the slot at 6 mm with one level.
+It gave 4,812 elements, 71,646 free equations and 0.385896798 N mm.
+All elements passed validity checks. Twenty elements fell below 0.2
+scaled Jacobian. These checks cover operation of the commands only.
+
+A saved Hex20 project can include results. Grid and IGA fields remain
+session data in the existing file format. Run Solve again after opening
+these studies. Saving now reports which results the file can keep.

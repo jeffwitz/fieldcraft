@@ -6,9 +6,40 @@ use fieldcraft_mesh::tet::geometry::closest_on_triangle;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub fn named(history: &str, h: f64, part: &Part, volume: f64, bounds: [[f64; 3]; 2], tolerance: f64) -> Check<(Mesh, Vec<u32>)> {
+    graded(history, h, part, volume, bounds, tolerance, &Refinement::default())
+}
+
+pub fn graded(
+    history: &str,
+    h: f64,
+    part: &Part,
+    volume: f64,
+    bounds: [[f64; 3]; 2],
+    tolerance: f64,
+    refine: &Refinement,
+) -> Check<(Mesh, Vec<u32>)> {
     let volumes = seams::resolve(column_elasticity::host::Volumes::build(history)?, part, None, tolerance)?;
     let b = volumes.body();
-    let mesh = generate(b, h)?;
+    let mut fixed = BTreeSet::new();
+    if !refine.clamps.is_empty() {
+        let base = generate(b, h)?;
+        let (base, tags) = identify(b, base, part, volume, bounds, tolerance)?;
+        // Determine one restraint status per already partitioned window.
+        let mut state = BTreeMap::new();
+        for (&(_, _, id), tag) in base.skin.iter().zip(tags) {
+            let yes = refine.clamps.contains(&tag);
+            if state.insert(id, yes).is_some_and(|prior| yes != prior) {
+                return Err("restraint divides an unresolved window".into());
+            }
+            if yes {
+                fixed.insert(id);
+            }
+        }
+    }
+    let mesh = generate_with(b, h, &fixed, refine.reentrant, refine.levels)?;
+    identify(b, mesh, part, volume, bounds, tolerance)
+}
+fn identify(b: &Body, mesh: Mesh, part: &Part, volume: f64, bounds: [[f64; 3]; 2], tolerance: f64) -> Check<(Mesh, Vec<u32>)> {
     let surface = part.surface();
     if volume <= 0. || (mesh.volume - volume).abs() > SAME_AREA * volume || (surface.volume() / MM.powi(3) - volume).abs() > SAME_AREA * volume {
         return Err("host volume disagreement".into());
@@ -51,8 +82,12 @@ pub fn named(history: &str, h: f64, part: &Part, volume: f64, bounds: [[f64; 3];
         // Serendipity centre and oriented tangents from the midside nodes.
         let centre = std::array::from_fn(|d| (0..4).map(|k| 0.5 * v(k + 4)[d] - 0.25 * v(k)[d]).sum());
         let mut normal = cross(sub(v(6), v(4)), sub(v(7), v(5)));
-        let inside = std::array::from_fn(|d| (0..8).map(|k| pos(k)[d] / 8.).sum());
-        if dot(normal, sub(centre, inside)) < 0. {
+        // A curved sliver can put the vertex centroid outside. Determine
+        // the sign on the reference cube, whose orientation was certified.
+        let reference = |k: usize| CORNERS[side[k]].map(|x| x as f64);
+        let origin = reference(0);
+        let n = cross(sub(reference(1), origin), sub(reference(3), origin));
+        if dot(n, sub(origin, [0.5; 3])) < 0. {
             normal = normal.map(|x| -x)
         }
         let mut candidates = vec![];

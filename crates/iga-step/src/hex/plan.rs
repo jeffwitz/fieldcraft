@@ -101,7 +101,7 @@ impl Union {
         }
         i
     }
-    fn join(&mut self, i: usize, j: usize) {
+    pub fn join(&mut self, i: usize, j: usize) {
         let (a, b) = (self.root(i), self.root(j));
         self.0[a.max(b)] = a.min(b)
     }

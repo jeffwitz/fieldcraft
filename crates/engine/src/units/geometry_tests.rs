@@ -434,3 +434,27 @@ fn native_hex_keeps_the_previous_mesh_on_refusal_and_requires_construction() {
     imported.execute("geometry.open", &json!({"path":path})).unwrap();
     assert!(imported.execute("mesh.hex.native", &params).unwrap_err().to_string().contains("B-rep"));
 }
+
+#[test]
+fn native_hex_grade_follows_the_step_and_rejects_bad_depths() {
+    for system in [MM, SI, INCH] {
+        let (_dir, mut s) = block(system);
+        let size = inch_in(system);
+        s.execute("model.set.create", &json!({"name":"Clamp","geometry":[{"body":"Block","face":"F1:-x"}]})).unwrap();
+        s.execute("model.boundary_condition.create", &json!({"name":"Fixed","target":{"set":"Clamp"},"type":"fixed"})).unwrap();
+        s.execute("model.step.create", &json!({"name":"Fix","procedure":{"type":"static"},"boundary_conditions":["Fixed"]})).unwrap();
+        let reply = s.execute("mesh.hex.native", &json!({"size":size,"step":"Fix","resolve":"clamps","levels":1})).unwrap();
+        // 4 by 2 by 1. The four edges of the clamped end mark that
+        // axial end and both ends of each transverse interval.
+        assert_eq!(reply["elements"], 5 * 4 * 3);
+        let before = s.model.nodes().clone();
+        for p in [
+            json!({"size":size,"resolve":"steps"}),
+            json!({"size":size,"resolve":"edges","levels":4}),
+            json!({"size":size,"resolve":"clamps","step":"missing"}),
+        ] {
+            assert!(s.execute("mesh.hex.native", &p).is_err());
+            assert_eq!(s.model.nodes(), &before);
+        }
+    }
+}

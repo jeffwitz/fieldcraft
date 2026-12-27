@@ -1,6 +1,8 @@
 mod faces;
 pub(crate) mod seams;
-pub use faces::named;
+pub use faces::{graded, named};
+mod grade;
+pub use grade::Refinement;
 // Analysis-only structured Hex20 on the declared interfaces of vertical columns.
 mod balance;
 mod chart;
@@ -93,12 +95,13 @@ fn divisions(cells: &[Cell], x: &[V], scale: f64, h: f64) -> Check<Vec<usize>> {
     Ok(div)
 }
 
-fn emit(c: &Cell, n: [usize; 3], x: &[V], scale: f64, ids: &mut HashMap<Vec<(usize, usize)>, u32>, m: &mut Mesh, eps: f64) -> Check<()> {
+fn emit(c: &Cell, grid: [grade::Grid; 3], x: &[V], scale: f64, ids: &mut HashMap<Vec<(usize, usize)>, u32>, m: &mut Mesh, eps: f64) -> Check<()> {
+    let n = grid.map(grade::Grid::count);
     let [a, b, d] = n;
     let size = n.map(|i| 2 * i);
     let mut node = |at: [usize; 3]| -> Check<u32> {
         let key = support(&c.corners, at, size);
-        let [u, v, w] = std::array::from_fn(|k| at[k] as f64 / size[k] as f64);
+        let [u, v, w] = std::array::from_fn(|k| grid[k].at(at[k]));
         let [s, t] = chart::add(c.chart.eval(u, v)[0], &c.ids, x, &chart::coeff(u, v)[0], scale);
         let p = [s, t, c.chart.z[0] + (c.chart.z[1] - c.chart.z[0]) * w];
         if !p.iter().all(|v| v.is_finite()) {
@@ -183,17 +186,25 @@ fn validate(m: &mut Mesh) -> Check<()> {
 }
 
 pub fn generate(body: &Body, h: f64) -> Check<Mesh> {
-    if !h.is_finite() || h <= 0. {
+    generate_with(body, h, &Default::default(), false, 0)
+}
+fn generate_with(body: &Body, h: f64, fixed: &std::collections::BTreeSet<usize>, reentrant: bool, levels: usize) -> Check<Mesh> {
+    if !h.is_finite() || h <= 0. || levels > 3 {
         return Err("expected positive spacing".into());
     }
     let (cells, free) = plan::build(body)?;
+    let masks = if levels == 0 { vec![[[false; 2]; 3]; cells.len()] } else { grade::masks(&cells, fixed, reentrant)? };
     let extent = cells.iter().map(|c| c.chart.z[1] - c.chart.z[0]).fold(0., f64::max);
     let make = |x: &[V], scale: f64| -> Check<Mesh> {
         let div = divisions(&cells, x, scale, h)?;
         let mut m = Mesh { minimum: 1., fraction: scale, ..Mesh::default() };
         let mut ids = HashMap::new();
-        for c in &cells {
-            emit(c, c.strip.map(|i| div[i]), x, scale, &mut ids, &mut m, extent * 1e-9)?
+        let mut budget = LIMIT;
+        for (c, mask) in cells.iter().zip(&masks) {
+            let grid = [0, 1, 2].map(|d| grade::Grid { n: div[c.strip[d]], ends: mask[d].map(|b| if b { levels } else { 0 }) });
+            let [a, b, d] = grid.map(grade::Grid::count);
+            budget = budget.checked_sub(a.saturating_mul(b).saturating_mul(d)).ok_or("graded element budget")?;
+            emit(c, grid, x, scale, &mut ids, &mut m, extent * 1e-9)?
         }
         validate(&mut m)?;
         Ok(m)
