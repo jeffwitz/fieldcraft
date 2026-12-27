@@ -6,7 +6,9 @@ use fieldcraft_mesh::tet::geometry::closest_on_triangle;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub fn named(history: &str, h: f64, part: &Part, volume: f64, bounds: [[f64; 3]; 2], tolerance: f64) -> Check<(Mesh, Vec<u32>)> {
-    let (mesh, b) = build(history, h)?;
+    let volumes = seams::resolve(column_elasticity::host::Volumes::build(history)?, part, None, tolerance)?;
+    let b = volumes.body();
+    let mesh = generate(b, h)?;
     let surface = part.surface();
     if volume <= 0. || (mesh.volume - volume).abs() > SAME_AREA * volume || (surface.volume() / MM.powi(3) - volume).abs() > SAME_AREA * volume {
         return Err("host volume disagreement".into());
@@ -42,34 +44,56 @@ pub fn named(history: &str, h: f64, part: &Part, volume: f64, bounds: [[f64; 3];
     let mut tags = vec![];
     let mut cache = HashMap::new();
     for &(i, s, r) in &mesh.skin {
+        let row = mesh.elements[i];
+        let pos = |n: usize| mesh.nodes[row[n] as usize].map(|x| x * MM);
+        let side = HEX.faces()[s];
+        let v = |k: usize| pos(side[k]);
+        // Serendipity centre and oriented tangents from the midside nodes.
+        let centre = std::array::from_fn(|d| (0..4).map(|k| 0.5 * v(k + 4)[d] - 0.25 * v(k)[d]).sum());
+        let mut normal = cross(sub(v(6), v(4)), sub(v(7), v(5)));
+        let inside = std::array::from_fn(|d| (0..8).map(|k| pos(k)[d] / 8.).sum());
+        if dot(normal, sub(centre, inside)) < 0. {
+            normal = normal.map(|x| -x)
+        }
         let mut candidates = vec![];
         for (&face, (op, facets)) in &faces {
             if !sources[r].contains(&op.as_str()) {
                 continue;
             }
-            let fits = HEX.faces()[s].iter().all(|&k| {
-                let label = mesh.elements[i][k];
-                *cache.entry((face, label)).or_insert_with(|| {
-                    let p = mesh.nodes[label as usize].map(|x| x * MM);
-                    facets.iter().any(|&[a, b, c]| {
-                        let q = closest_on_triangle(p, a, b, c);
-                        (0..3).map(|d| (p[d] - q[d]).powi(2)).sum::<f64>() <= (4. * tolerance).powi(2)
-                    })
+            let distance = facets
+                .iter()
+                .filter_map(|&[a, b, c]| {
+                    let n = cross(sub(b, a), sub(c, a));
+                    let alignment = dot(n, normal);
+                    if alignment <= 0. || 2. * alignment * alignment < dot(n, n) * dot(normal, normal) {
+                        return None;
+                    }
+                    Some(dist(centre, [a, b, c]))
                 })
-            });
-            if fits {
-                candidates.push(face)
+                .fold(f64::INFINITY, f64::min);
+            if distance > (4. * tolerance).powi(2) {
+                continue;
+            }
+            if side
+                .iter()
+                .all(|&k| *cache.entry((face, row[k])).or_insert_with(|| facets.iter().any(|&tri| dist(pos(k), tri) <= (4. * tolerance).powi(2))))
+            {
+                candidates.push((distance, face));
             }
         }
-        let [tag] = candidates.as_slice() else {
+        candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let Some((best, tag)) = candidates.first() else {
             return Err(format!(
-                "ambiguous or missing host face at element {}, side {}, region {} ({:?})",
+                "missing oriented host face at element {}, side {}, region {} centre {:?}",
                 i + 1,
                 s + 1,
                 b.boundary_regions[r].feature,
-                candidates
+                centre
             ));
         };
+        if candidates.get(1).is_some_and(|(next, _)| next - best <= f64::EPSILON * tolerance * tolerance) {
+            return Err(format!("ambiguous host face at element {}, side {}", i + 1, s + 1));
+        }
         hits.insert(*tag);
         tags.push(*tag);
     }
@@ -77,4 +101,19 @@ pub fn named(history: &str, h: f64, part: &Part, volume: f64, bounds: [[f64; 3];
         return Err("uncovered host face".into());
     }
     Ok((mesh, tags))
+}
+
+type P = [f64; 3];
+fn sub(a: P, b: P) -> P {
+    std::array::from_fn(|i| a[i] - b[i])
+}
+fn dot(a: P, b: P) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn cross([a, b, c]: P, [x, y, z]: P) -> P {
+    [b * z - c * y, c * x - a * z, a * y - b * x]
+}
+fn dist(p: P, [a, b, c]: [P; 3]) -> f64 {
+    let v = sub(p, closest_on_triangle(p, a, b, c));
+    dot(v, v)
 }

@@ -4157,7 +4157,9 @@ pub const SOLVE_STATIC_GRID: &[Field] = &[
     MAX_FACTOR,
     THREADS,
 ];
-pub const NATIVE_HEX: &[Field] = &[above_zero("size","Target element size",D::Length).help("Generate a conforming quadratic hex mesh using the design history. Independent of FEM seeds.").req()];
+pub const NATIVE_HEX: &[Field] = &[above_zero("size", "Target element size", D::Length)
+    .help("Generate a conforming quadratic hex mesh using the design history. Independent of FEM seeds.")
+    .req()];
 pub const MESH_IGA: &[Field] = &[
     reference("step", "Static step", C::Step).help("Use cubic IGA on this step. Solve builds the spans on the original geometry.").req(),
     above_zero("spacing", "Knot spacing", D::Length)
@@ -4173,9 +4175,7 @@ pub const SOLVE_STATIC_IGA: &[Field] = &[
     above_zero("spacing", "Knot spacing", D::Length)
         .help("The spacing of the spline knots inside each volume. Smaller spacings resolve more and cost more.")
         .hint("automatic"),
-    choice("resolve", "Grading", IGA_GRADING)
-        .help("Grade near fixed faces or inside corners. Loaded steps require an upper cap.")
-        .def("\"uniform\""),
+    choice("resolve", "Grading", IGA_GRADING).help("Grade near fixed faces or inside corners. Loaded steps require an upper cap.").def("\"uniform\""),
     above_zero("tolerance", "Chordal tolerance", D::Length)
         .help("How far the triangles the result is drawn on may lie from the body's curved faces.")
         .hint("automatic"),

@@ -145,7 +145,7 @@ pub fn solve(problem: &Problem) -> Result<Solved> {
     let volumes = Volumes::build(problem.history).map_err(|e| {
         refused(format!("the spline volumes of body `{}` (solve.static.grid solves it without them): {}", short(part.name()), e.trim()))
     })?;
-    let exposed = volumes.caps().map_err(refused)?;
+
     let mut owner = BTreeMap::new();
     let mut selected = BTreeMap::new();
     let mut loaded = BTreeSet::new();
@@ -153,6 +153,8 @@ pub fn solve(problem: &Problem) -> Result<Solved> {
     let loads: BTreeSet<_> = problem.loads.iter().flatten().filter_map(verify::face).collect();
     let mut tags = loads.clone();
     tags.extend(problem.supports.iter().map(|s| s.face));
+    let volumes = hex::seams::resolve(volumes, part, Some(&tags), problem.tolerance).map_err(refused)?;
+    let exposed = volumes.caps().map_err(refused)?;
     for tag in tags {
         let group = if verify::horizontal(part, tag) {
             let found = caps(part, &exposed, tag)?.0;
@@ -189,9 +191,7 @@ pub fn solve(problem: &Problem) -> Result<Solved> {
     if clamp || inside {
         let mut fixed = BTreeSet::new();
         if clamp {
-            fixed.extend(conditions.supports.iter()
-                .filter(|(_, v)| v.iter().all(Option::is_some))
-                .map(|(&s, _)| s));
+            fixed.extend(conditions.supports.iter().filter(|(_, v)| v.iter().all(Option::is_some)).map(|(&s, _)| s));
             if fixed.is_empty() && !inside {
                 return Err(refused("Clamp grading needs a face restrained in all three directions"));
             }

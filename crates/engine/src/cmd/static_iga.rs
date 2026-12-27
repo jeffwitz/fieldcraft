@@ -25,7 +25,10 @@ pub const STATIC_IGA: CommandSpec = CommandSpec {
     run,
 };
 
-use fieldcraft_model::{Diagnostic, Severity, steps::{Grading, StaticMethod}};
+use fieldcraft_model::{
+    Diagnostic, Severity,
+    steps::{Grading, StaticMethod},
+};
 
 pub const MESH_IGA: CommandSpec = CommandSpec {
     id: "mesh.iga",

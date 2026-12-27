@@ -1,4 +1,5 @@
 mod faces;
+pub(crate) mod seams;
 pub use faces::named;
 // Analysis-only structured Hex20 on the declared interfaces of vertical columns.
 mod balance;

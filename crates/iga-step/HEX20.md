@@ -39,3 +39,31 @@ assembled load work is strain energy for this particular linear model.
 
 This exercise checks the application workflow. No convergence or local
 stress claim. Design, displacement trace space and IGA defaults stay intact.
+
+## Host face correction
+
+The element-only check above missed seven failures in mesh.hex.native
+at 6 mm and six at 3 mm. Transfer vertical edges shared by distinct
+host tags of the same operation to analysis windows before closure.
+Use the parent of the declared exterior region, numerical inversion
+on each lateral span and a dyadic station for an interior event.
+Verify all eight nodes, orientation and closest face at the Quad8
+centre. Refuse missing coverage, ambiguous ownership or invalid elements.
+Cubic analysis splits selected walls at the same stations, including
+a partial selection. Two fixed pieces share the endpoint displacement.
+
+Reproduce with `cargo run -p fieldcraft-engine --example check -- all HISTORY`
+on each vertical export. Use `pick HISTORY FACES LOAD` with these arguments
+for the uniform and clamp-graded checks. Quote the face names in the shell.
+
+| History | Fixed faces | Pressure |
+|---|---|---|
+| blind_obround_slot | F4:side#[F2:+y],F4:side#[F2:-y] | F1:+x |
+| blind_obround_slot | F4:side#[F2:-y] | F1:+x |
+| rounded_plate_center_hole | F6:side#[F1:+x] | F1:+z |
+| rounded_pocket_blind | F7:side#[F3:+y],F7:side#[F2:+x] | F1:+z |
+
+All 38 mesh commands and eight IGA solves passed. The old CSV describes
+only unpartitioned input. The command now generates 20,816 and 129,168
+elements respectively. 10 and 62 slot elements have a scaled Jacobian
+below 0.2. These are integration checks, not convergence measurements.
