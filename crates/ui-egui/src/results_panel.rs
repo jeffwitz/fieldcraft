@@ -225,6 +225,13 @@ fn legend_layout(plot: &Plot, painter: &egui::Painter, view: Rect, rect: Rect, a
     let title = title(plot);
     let fluid = fluid_result(plot);
     let mut step = format!("Step {}", plot.view.step);
+    if let Some(surface) = plot.result.grid() {
+        step.push_str(if surface.iga { " · IGA" } else { " · Grid" });
+        if surface.iga {
+            lines.push(("Sharp inner edges".into(), t.warm));
+            lines.push(("Stress peaks unqualified".into(), t.warm));
+        }
+    }
     if let Some((mode, value)) = plot.mode() {
         step.push_str(&format!(", mode {mode}: {value}"));
     }

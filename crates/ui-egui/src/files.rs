@@ -239,7 +239,6 @@ pub fn is_long(command: &str) -> bool {
             "solve.run"
                 | "solve.static"
                 | "solve.static.grid"
-                | "solve.static.iga"
                 | "solve.nonlinear"
                 | "solve.heat"
                 | "solve.frequency"
@@ -264,6 +263,7 @@ fn fresh(command: &str) -> bool {
 
 /// Commands a form runs in the background: they can take a while on a large part.
 pub const BACKGROUND: &[&str] = &[
+    "solve.static.iga",
     "results.import.vtu",
     "mesh.import.orphan",
     "deck.read",
@@ -1887,7 +1887,7 @@ impl ModelApp {
         }
         // A reply that needs the user's attention (Line Mesh's crossings, unjoined ends, skipped
         // curves) shows whole in the context panel, as when it runs on the window's thread.
-        if crate::message::keeps_report(o.command, &o.reply) {
+        if o.command == "solve.static.iga" || crate::message::keeps_report(o.command, &o.reply) {
             crate::context::opened(self, crate::context::Opened::Reply);
             self.reply = Some(crate::reply::Reply {
                 command: o.command.into(),

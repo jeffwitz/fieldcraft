@@ -28,8 +28,17 @@ pub struct Reply {
 }
 
 /// The solvers whose reply is a step's summary ([`solve_summary`]).
-const SOLVES: [&str; 8] =
-    ["solve.static", GRID_SOLVE, "solve.nonlinear", "solve.heat", "solve.frequency", "solve.buckle", "solve.explicit", "solve.implicit_dynamic"];
+const SOLVES: [&str; 9] = [
+    "solve.static",
+    "solve.static.iga",
+    GRID_SOLVE,
+    "solve.nonlinear",
+    "solve.heat",
+    "solve.frequency",
+    "solve.buckle",
+    "solve.explicit",
+    "solve.implicit_dynamic",
+];
 
 /// The solve with no mesh. Its summary says where its peaks are, what it was solved on and, in
 /// its warnings, what the solver did other than what was asked.
@@ -347,8 +356,8 @@ pub fn show(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens) {
             // A reopened model's design brings the same notes as opening the design.
             "geometry.open" | "file.open" => import_panel(ui, t, &reply.value),
             c if SOLVES.contains(&c) => {
-                // Only a solve on a grid names faces.
-                let words = if c == GRID_SOLVE { app.face_words() } else { std::sync::Arc::default() };
+                // Both mesh-free methods name faces.
+                let words = if c == GRID_SOLVE || c == "solve.static.iga" { app.face_words() } else { std::sync::Arc::default() };
                 let face = |body: &str, face: &str| words.get(&(body.to_string(), face.to_string())).cloned().unwrap_or_else(|| face.to_string());
                 solve_summary(ui, t, &reply.value, units, &face);
             }
@@ -1161,7 +1170,7 @@ fn solve_summary(ui: &mut egui::Ui, t: &Tokens, v: &Value, units: Option<&Displa
         let word = face(body, name);
         if several { format!("{word} of {body}") } else { word }
     };
-    let rows: [(&str, &str, Row); 31] = [
+    let rows: [(&str, &str, Row); 34] = [
         ("step", "Step", Row::Text),
         ("body", "Body", Row::Text),
         ("material", "Material", Row::Text),
@@ -1186,6 +1195,9 @@ fn solve_summary(ui: &mut egui::Ui, t: &Tokens, v: &Value, units: Option<&Displa
         ("frames", "Frames", Row::Count),
         // A solve on a grid: what it was solved on, and the body's volume as the cells hold it
         // beside the volume its surface encloses.
+        ("volumes", "Spline volumes", Row::Count),
+        ("spacing", "Knot spacing", Row::Number(Quantity::Length)),
+        ("resolve", "Grading", Row::Text),
         ("cell_size", "Cell size", Row::Number(Quantity::Length)),
         ("degree", "Degree", Row::Count),
         ("refine", "Refinement levels", Row::Count),

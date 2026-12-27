@@ -1,3 +1,5 @@
+**Experimental IGA fork** · [Build, static method and supported conditions](docs/iga.md)
+
 <p align="center">
   <img src="assets/app-icon/icon.png" width="96" height="96" alt="FieldCraft" />
 </p>
