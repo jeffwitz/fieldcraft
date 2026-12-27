@@ -1946,6 +1946,9 @@ pub enum Grading {
     #[default]
     Uniform,
     Steps,
+    Clamps,
+    Reentrant,
+    Edges,
 }
 
 impl StaticMethod {

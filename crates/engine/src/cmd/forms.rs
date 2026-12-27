@@ -2071,6 +2071,14 @@ const STEP_BCS: Field =
     references("boundary_conditions", "Boundary conditions", C::BoundaryCondition).help("The boundary conditions active in the step.");
 const STEP_LOADS: Field = references("loads", "Loads", C::Load).help("The loads active in the step.");
 
+const IGA_GRADING: &[(&str, &str)] = &[
+    ("uniform", "Uniform"),
+    ("steps", "At loaded steps"),
+    ("clamps", "Clamp edges"),
+    ("reentrant", "Re-entrant edges"),
+    ("edges", "Clamps and re-entrant edges"),
+];
+
 const STEP_METHOD: Field = variants(
     "method",
     "Static solver",
@@ -2089,9 +2097,9 @@ const STEP_METHOD: Field = variants(
             "IGA · spline volumes",
             &[
                 above_zero("spacing", "Knot spacing", D::Length).hint("automatic").help("Spacing inside each volume."),
-                choice("resolve", "Grading", &[("uniform", "Uniform"), ("steps", "At loaded steps")])
+                choice("resolve", "Grading", IGA_GRADING)
                     .def("\"uniform\"")
-                    .help("Add knots towards loaded shoulders."),
+                    .help("Add knots at loaded shoulders, fully fixed boundaries or inside corners."),
             ],
         ),
     ],
@@ -4155,8 +4163,8 @@ pub const MESH_IGA: &[Field] = &[
     above_zero("spacing", "Knot spacing", D::Length)
         .help("Target size of a cubic spline span. Smaller values add spans. Blank uses 1/24 of the body diagonal. FEM seeds are independent.")
         .hint("automatic"),
-    choice("resolve", "Grading", &[("uniform", "Uniform"), ("steps", "At loaded steps")])
-        .help("At loaded steps refines towards inner corners below a loaded horizontal shoulder. Use uniform for side loads.")
+    choice("resolve", "Grading", IGA_GRADING)
+        .help("Use clamp edges on fully fixed faces, re-entrant edges at inside corners, or both. Loaded steps require horizontal pressure.")
         .def(r#""uniform""#),
 ];
 pub const SOLVE_STATIC_IGA: &[Field] = &[
@@ -4165,8 +4173,8 @@ pub const SOLVE_STATIC_IGA: &[Field] = &[
     above_zero("spacing", "Knot spacing", D::Length)
         .help("The spacing of the spline knots inside each volume. Smaller spacings resolve more and cost more.")
         .hint("automatic"),
-    choice("resolve", "Grading", &[("uniform", "Uniform"), ("steps", "At loaded steps")])
-        .help("At loaded steps: the knots close up towards the inner corner under a loaded step.")
+    choice("resolve", "Grading", IGA_GRADING)
+        .help("Grade near fixed faces or inside corners. Loaded steps require an upper cap.")
         .def("\"uniform\""),
     above_zero("tolerance", "Chordal tolerance", D::Length)
         .help("How far the triangles the result is drawn on may lie from the body's curved faces.")

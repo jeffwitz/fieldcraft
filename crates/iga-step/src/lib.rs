@@ -11,7 +11,7 @@ use column_elasticity::host::{Cap, Conditions, Exposed, Field, Surface, Volumes}
 use fieldcraft_fcm::{Load, Material, Support};
 use fieldcraft_fcm_step::sampled::{self, Read, Sampled};
 use fieldcraft_fcm_step::{Error, Part, Peak, Result};
-use fieldcraft_model::short;
+use fieldcraft_model::{short, steps::Grading};
 
 const MM: f64 = 1e-3;
 const MPA: f64 = 1e6;
@@ -33,8 +33,8 @@ pub struct Problem<'a> {
     pub supports: &'a [Support],
     pub loads: &'a [Vec<Load>],
     pub spacing: f64,
-    /// Grades the knots at a loaded step.
-    pub resolve: bool,
+    /// Selects the analysis edges for additional cubic knots.
+    pub resolve: Grading,
     /// The chordal tolerance of the part's surface.
     pub tolerance: f64,
     pub at: &'a [[f64; 3]],
@@ -165,7 +165,7 @@ pub fn solve(problem: &Problem) -> Result<Solved> {
         };
         selected.insert(tag, group);
     }
-    let prepared = volumes.prepare_surfaces(problem.spacing / MM, loaded, problem.resolve).map_err(refused)?;
+    let mut prepared = volumes.prepare_surfaces(problem.spacing / MM, loaded, problem.resolve == Grading::Steps).map_err(refused)?;
     verify::body(problem, prepared.measures())?;
     let mut groups = BTreeMap::new();
     for (tag, caps) in selected {
@@ -183,6 +183,21 @@ pub fn solve(problem: &Problem) -> Result<Solved> {
             }
         }
         groups.insert(tag, group);
+    }
+    let clamp = matches!(problem.resolve, Grading::Clamps | Grading::Edges);
+    let inside = matches!(problem.resolve, Grading::Reentrant | Grading::Edges);
+    if clamp || inside {
+        let mut fixed = BTreeSet::new();
+        if clamp {
+            fixed.extend(conditions.supports.iter()
+                .filter(|(_, v)| v.iter().all(Option::is_some))
+                .map(|(&s, _)| s));
+            if fixed.is_empty() && !inside {
+                return Err(refused("Clamp grading needs a face restrained in all three directions"));
+            }
+        }
+        prepared = volumes.refine_edges(prepared, &fixed, inside).map_err(refused)?;
+        verify::body(problem, prepared.measures())?;
     }
     let (expected, size) = verify::apply(problem, &groups, &mut conditions, prepared.measures().volume)?;
     let field = prepared.solve(material.young / MPA, material.poisson, &conditions).map_err(refused)?;
