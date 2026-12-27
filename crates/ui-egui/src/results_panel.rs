@@ -1671,15 +1671,18 @@ fn component_limits(ui: &mut egui::Ui, f: &FluidResult, units: &fieldcraft_model
 /// billionth of the largest force (moment) is 0.
 fn reactions_table(ui: &mut egui::Ui, r: &Value, plot: &Plot) {
     let vector = |v: &Value| -> Option<[f64; 3]> { serde_json::from_value(v.clone()).ok() };
+    let face_forces = r["total"]["faces"].is_number();
+    let entity = if face_forces { "faces" } else { "nodes" };
     let rows: Vec<(String, Option<[f64; 3]>, Option<[f64; 3]>)> = r["sets"]
         .as_array()
         .into_iter()
         .flatten()
         .map(|s| {
-            let nodes = s["nodes"].as_u64().unwrap_or(0);
-            (format!("{} ({} nodes)", s["set"].as_str().unwrap_or("?"), count(nodes)), vector(&s["force"]), vector(&s["moment"]))
+            let n = s[entity].as_u64().unwrap_or(0);
+            let unit = if n == 1 { entity.trim_end_matches('s') } else { entity };
+            (format!("{} ({} {unit})", s["set"].as_str().unwrap_or("?"), count(n)), vector(&s["force"]), vector(&s["moment"]))
         })
-        .chain(std::iter::once(("All nodes".to_string(), vector(&r["total"]["force"]), vector(&r["total"]["moment"]))))
+        .chain(std::iter::once((format!("All {entity}"), vector(&r["total"]["force"]), vector(&r["total"]["moment"]))))
         .collect();
     let applied = vector(&r["applied"]);
     let largest = |vs: &mut dyn Iterator<Item = [f64; 3]>| vs.flatten().map(f64::abs).filter(|x| x.is_finite()).fold(0.0, f64::max);
@@ -1687,14 +1690,21 @@ fn reactions_table(ui: &mut egui::Ui, r: &Value, plot: &Plot) {
     let moment_scale = largest(&mut rows.iter().filter_map(|r| r.2));
     let (force, moment) = (unit_of(Quantity::Force, &plot.units), unit_of(Quantity::Moment, &plot.units));
     let about = vector(&r["about"]).unwrap_or_default();
-    kit::status_line(ui, &format!("Moments about ({})", components(&about, 0.0)), kit::StatusTone::Dim);
+    if face_forces {
+        kit::status_line(ui, "Reaction forces by face", kit::StatusTone::Dim);
+    } else {
+        kit::status_line(ui, &format!("Moments about ({})", components(&about, 0.0)), kit::StatusTone::Dim);
+    }
     let cells = |v: Option<[f64; 3]>, scale: f64| -> Vec<String> {
         (0..3).map(|k| v.and_then(|v| v.get(k).copied()).map_or("—".into(), |x| number_in(x, scale))).collect()
     };
     let (f_label, m_label) = (titled("F", force.as_deref()), titled("M", moment.as_deref()));
     for (name, f, m) in &rows {
         kit::text(ui, name, kit::Text::Heading("fc_results_reactions"));
-        let table = [[vec![f_label.clone()], cells(*f, force_scale)].concat(), [vec![m_label.clone()], cells(*m, moment_scale)].concat()];
+        let mut table = vec![[vec![f_label.clone()], cells(*f, force_scale)].concat()];
+        if !face_forces {
+            table.push([vec![m_label.clone()], cells(*m, moment_scale)].concat());
+        }
         crate::reply::text_table(ui, &format!("fc_results_reactions_{name}"), &["", "X", "Y", "Z"], &table);
     }
     if applied.is_some() {
