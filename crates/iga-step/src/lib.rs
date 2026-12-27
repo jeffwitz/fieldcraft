@@ -7,7 +7,7 @@
 mod verify;
 use std::collections::{BTreeMap, BTreeSet};
 
-use column_elasticity::host::{Cap, Conditions, Exposed, Field, Volumes};
+use column_elasticity::host::{Cap, Conditions, Exposed, Field, Surface, Volumes};
 use fieldcraft_fcm::{Load, Material, Support};
 use fieldcraft_fcm_step::sampled::{self, Read, Sampled};
 use fieldcraft_fcm_step::{Error, Part, Peak, Result};
@@ -43,6 +43,7 @@ pub struct Problem<'a> {
 pub struct Solved {
     pub volumes: usize,
     pub unknowns: usize,
+    pub spans: usize,
     pub strain_energy: f64,
     pub volume: f64,
     pub applied_total: [f64; 3],
@@ -66,10 +67,7 @@ fn level(part: &Part, face: u32) -> Result<(f64, f64)> {
     let sign = match part.plane_normal(face) {
         Some([x, y, z]) if x.abs() < 1e-9 && y.abs() < 1e-9 => z.signum(),
         _ => {
-            return Err(refused(format!(
-                "face `{}` is not a plane normal to Z: supports and loads act on horizontal faces of the volumes for now (solve.static.grid takes any face)",
-                short(&name)
-            )));
+            return Err(refused(format!("face `{}` is not a horizontal cap", short(&name))));
         }
     };
     let surface = part.surface();
@@ -94,16 +92,20 @@ fn holds(part: &Part, face: u32, x: [f64; 2]) -> bool {
     })
 }
 
-/// The caps of the volumes that lie on host face `face`.
-fn caps(part: &Part, exposed: &[Exposed], face: u32) -> Result<(Vec<Cap>, f64)> {
-    let (z, sign) = level(part, face)?;
+fn owner(part: &Part, face: u32) -> Result<String> {
     let tag = part.face_name(face);
     let id = tag
         .strip_prefix('F')
         .and_then(|v| v.split_once(':'))
         .and_then(|(id, _)| id.parse::<u64>().ok())
         .ok_or_else(|| refused(format!("face {tag} has no feature identity")))?;
-    let owner = format!("feature-{id}");
+    Ok(format!("feature-{id}"))
+}
+
+/// The caps of the volumes that lie on host face `face`.
+fn caps(part: &Part, exposed: &[Exposed], face: u32) -> Result<(Vec<Cap>, f64)> {
+    let (z, sign) = level(part, face)?;
+    let owner = owner(part, face)?;
     let found: Vec<Cap> = exposed
         .iter()
         .filter(|e| e.operations.contains(&owner))
@@ -114,6 +116,27 @@ fn caps(part: &Part, exposed: &[Exposed], face: u32) -> Result<(Vec<Cap>, f64)> 
         return Err(refused(format!("face `{}` has no cap of the volumes on it", short(&part.face_name(face)))));
     }
     Ok((found, sign))
+}
+
+/// Inspect the active geometry sets before building the spline volumes.
+pub fn check_selections(part: &Part, supports: &[Support], loads: &[Vec<Load>], resolve: bool) -> Result<()> {
+    let loaded: BTreeSet<_> = loads.iter().flatten().filter_map(verify::face).collect();
+    let mut upper = false;
+    for face in loaded.iter().copied().chain(supports.iter().map(|s| s.face)) {
+        owner(part, face)?;
+        if verify::horizontal(part, face) {
+            upper |= loaded.contains(&face) && level(part, face)?.1 > 0.;
+        } else {
+            verify::check_wall(part, face)?;
+        }
+        if loaded.contains(&face) && supports.iter().any(|b| b.face == face && b.fixed == [true; 3]) {
+            return Err(refused(format!("load on fully prescribed face {}", part.face_name(face))));
+        }
+    }
+    if resolve && !upper {
+        return Err(refused("At loaded steps needs a loaded upper face. Use Uniform for side loads or gravity alone"));
+    }
+    Ok(())
 }
 
 /// Solves one body.
@@ -127,38 +150,41 @@ pub fn solve(problem: &Problem) -> Result<Solved> {
     let mut selected = BTreeMap::new();
     let mut loaded = BTreeSet::new();
     let mut conditions = Conditions::default();
-    let mut tags = BTreeSet::new();
-    for support in problem.supports {
-        if support.fixed != [true; 3] || support.value != [0.; 3] {
-            return Err(refused(format!("face {} needs a whole fixed clamp", part.face_name(support.face))));
-        }
-        tags.insert(support.face);
-    }
-    for load in problem.loads.iter().flatten() {
-        tags.insert(verify::face(load)?);
-    }
+    let loads: BTreeSet<_> = problem.loads.iter().flatten().filter_map(verify::face).collect();
+    let mut tags = loads.clone();
+    tags.extend(problem.supports.iter().map(|s| s.face));
     for tag in tags {
-        let group = caps(part, &exposed, tag)?.0;
-        for &cap in &group {
-            if owner.insert(cap, tag).is_some() {
-                return Err(refused("a cap belongs to more than one selected face"));
+        let group = if verify::horizontal(part, tag) {
+            let found = caps(part, &exposed, tag)?.0;
+            if loads.contains(&tag) {
+                loaded.extend(found.iter().copied());
             }
-            if problem.supports.iter().any(|s| s.face == tag) {
-                conditions.clamped.insert(cap);
-            }
-            if problem.loads.iter().flatten().any(|l| verify::face(l).ok() == Some(tag)) {
-                loaded.insert(cap);
-            }
-        }
+            Some(found)
+        } else {
+            None
+        };
         selected.insert(tag, group);
     }
-    let prepared = volumes.prepare(problem.spacing / MM, loaded, problem.resolve).map_err(refused)?;
+    let prepared = volumes.prepare_surfaces(problem.spacing / MM, loaded, problem.resolve).map_err(refused)?;
     verify::body(problem, prepared.measures())?;
     let mut groups = BTreeMap::new();
-    for (tag, group) in selected {
-        groups.insert(tag, verify::group(problem, tag, group, prepared.measures())?);
+    for (tag, caps) in selected {
+        let group = verify::group(problem, tag, caps, prepared.measures())?;
+        for &s in &group.surfaces {
+            if owner.insert(s, tag).is_some() {
+                return Err(refused("multiple face owners for a native boundary"));
+            }
+            if let Some(bc) = problem.supports.iter().find(|b| b.face == tag) {
+                let values = std::array::from_fn(|i| bc.fixed[i].then_some(bc.value[i] / MM));
+                if loads.contains(&tag) && bc.fixed == [true; 3] {
+                    return Err(refused("load on a fully prescribed face"));
+                }
+                conditions.supports.insert(s, values);
+            }
+        }
+        groups.insert(tag, group);
     }
-    let (expected, size) = verify::apply(problem, &groups, &mut conditions)?;
+    let (expected, size) = verify::apply(problem, &groups, &mut conditions, prepared.measures().volume)?;
     let field = prepared.solve(material.young / MPA, material.poisson, &conditions).map_err(refused)?;
     let applied = field.applied();
     if applied.iter().zip(expected).any(|(a, e)| (a - e).abs() > 1e-8 * size) {
@@ -176,7 +202,7 @@ pub fn solve(problem: &Problem) -> Result<Solved> {
     let (max_von_mises, max_displacement) = peaks(&sampled, &point_faces);
     let mut reactions: BTreeMap<u32, [f64; 3]> = BTreeMap::new();
     for (cap, force) in field.reactions() {
-        let sum = reactions.entry(owner.get(cap).copied().unwrap_or(u32::MAX)).or_insert([0.0; 3]);
+        let sum = reactions.entry(*owner.get(cap).ok_or_else(|| refused("lost reaction face"))?).or_insert([0.0; 3]);
         for (s, f) in sum.iter_mut().zip(force) {
             *s += f;
         }
@@ -185,6 +211,7 @@ pub fn solve(problem: &Problem) -> Result<Solved> {
     Ok(Solved {
         volumes: volumes.count(),
         unknowns: field.unknowns(),
+        spans: field.spans(),
         strain_energy: energy(&field),
         volume: field.volume() * MM * MM * MM,
         applied_total: applied,

@@ -4149,6 +4149,15 @@ pub const SOLVE_STATIC_GRID: &[Field] = &[
     MAX_FACTOR,
     THREADS,
 ];
+pub const MESH_IGA: &[Field] = &[
+    reference("step", "Static step", C::Step).help("Use cubic IGA on this step. Solve builds the spans on the original geometry.").req(),
+    above_zero("spacing", "Knot spacing", D::Length)
+        .help("Target size of a cubic spline span. Smaller values add spans. Blank uses 1/24 of the body diagonal. FEM seeds are independent.")
+        .hint("automatic"),
+    choice("resolve", "Grading", &[("uniform", "Uniform"), ("steps", "At loaded steps")])
+        .help("At loaded steps refines towards inner corners below a loaded horizontal shoulder. Use uniform for side loads.")
+        .def(r#""uniform""#),
+];
 pub const SOLVE_STATIC_IGA: &[Field] = &[
     STEP,
     reference("body", "Body", C::Body).help("The body to solve; the only one when empty."),

@@ -18,24 +18,106 @@ use crate::{CommandKind, CommandSpec, Result, Session, StepResult};
 pub const STATIC_IGA: CommandSpec = CommandSpec {
     id: "solve.static.iga",
     label: "Solve Static IGA",
-    params: r#"{"step": "Load", "body": "Bracket", "spacing": 4.0, "resolve": "uniform", "tolerance": 0.005, "at": [[0, 0, 0]]} — solves a linear static step (the only one when `step` is left out) for one body of the open design (the only one when `body` is left out) with no mesh, on the spline volumes the design's own features make: cubic in displacement, with knots `spacing` apart (a twenty-fourth of the bounding-box diagonal when left out). With `resolve` `"steps"` the knots close up towards the inner corner under a loaded step. The material, the step, its supports and its loads are the model's, as solve.static.grid reads them. For now a support clamps whole horizontal faces, and a load (pressure, traction, force) acts on whole horizontal faces; anything else is refused by name, as is a design whose features make no volumes. `tolerance` is that of the triangles the result is drawn on. Returns the `volumes`, the `unknowns`, the largest displacement and von Mises stress with where they are, the reaction of every supported face, the applied and reaction totals, the `volume`, the strain energy and the `points` read. The result is kept as the step's: the results display draws it, and solve.probe, results.reactions and results.export.csv read it; the model file does not keep it"#,
+    params: r#"{"step": "Load", "body": "Bracket", "spacing": 4.0, "resolve": "uniform", "tolerance": 0.005, "at": [[0, 0, 0]]} — solves a linear static step (the only one when `step` is left out) for one body of the open design (the only one when `body` is left out) with no mesh, on the spline volumes the design's own features make: cubic in displacement, with knots `spacing` apart (a twenty-fourth of the bounding-box diagonal when left out). With `resolve` `"steps"` the knots close up towards the inner corner under a loaded step. The material, the step, its supports and its loads are the model's, as solve.static.grid reads them. Select whole horizontal or vertical planes or axial cylinders. Fixed supports, axis components, planar symmetry, frictionless planes, pressure, traction, total force and gravity are supported. Loaded-step grading requires upper caps at one elevation. `tolerance` is that of the triangles the result is drawn on. Returns the `volumes`, the `unknowns`, the largest displacement and von Mises stress with where they are, the reaction of every supported face, the applied and reaction totals, the `volume`, the strain energy and the `points` read. The result is kept as the step's: the results display draws it, and solve.probe, results.reactions and results.export.csv read it; the model file does not keep it"#,
     form: Some(super::forms::SOLVE_STATIC_IGA),
     kind: CommandKind::Model,
     requires: &[Requirement::Design, Requirement::Material, Requirement::Section, Requirement::Step],
     run,
 };
 
+use fieldcraft_model::{Diagnostic, Severity, steps::StaticMethod};
+
+pub const MESH_IGA: CommandSpec = CommandSpec {
+    id: "mesh.iga",
+    label: "IGA Mesh",
+    params: r#"{"step":"Load","spacing":4.0,"resolve":"uniform"} — select cubic IGA and save its target knot spacing and grading on a static step. Omit spacing for automatic sizing. Solve builds the spans without changing the design or a FEM mesh."#,
+    form: Some(super::forms::MESH_IGA),
+    kind: CommandKind::Model,
+    requires: &[Requirement::Design, Requirement::Step],
+    run: settings,
+};
+
+fn settings(s: &mut Session, p: &Value) -> Result<Value> {
+    let name: &str = super::req(p, "step")?;
+    let mut step = s.model.step(name).cloned().ok_or_else(|| crate::EngineError::Params(format!("no step `{name}`")))?;
+    let shapes = bodies(s, p, &mut Vec::new())?;
+    let [shape] = shapes.as_slice() else { return Err(refused("IGA needs one design body".into())) };
+    let spacing = length_in(s, p, "spacing", (1e-3, 1.0), crate::units::geometry_length(shape.size()?))?;
+    let resolve = opt(p, "resolve")?.unwrap_or_default();
+    step.method = StaticMethod::Iga { spacing, resolve };
+    s.model.replace_step(step)?;
+    Ok(json!({"step":name,"method":"iga","degree":fieldcraft_iga_step::DEGREE,"spacing":spacing,"resolve":resolve}))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Action {
+    Checklist,
+    CheckFaces,
+    Solve,
+}
+
+impl Session {
+    /// Check the data the selected method actually consumes. No CAD reconstruction,
+    /// matrix assembly or factorization in the UI checklist.
+    pub fn setup_diagnostics(&self) -> Vec<Diagnostic> {
+        self.iga_diagnostics(Action::Checklist)
+    }
+
+    pub(crate) fn check_faces(&self) -> Vec<Diagnostic> {
+        self.iga_diagnostics(Action::CheckFaces)
+    }
+
+    fn iga_diagnostics(&self, action: Action) -> Vec<Diagnostic> {
+        let steps = self.model.steps();
+        let mut out =
+            if !steps.is_empty() && steps.iter().all(|st| matches!(st.method, StaticMethod::Iga { .. })) { Vec::new() } else { self.model.check() };
+        for st in steps.iter().filter(|st| matches!(st.method, StaticMethod::Iga { .. })) {
+            let mut params = json!(st.method);
+            params["step"] = json!(st.name);
+            let subject = format!("IGA step `{}`", st.name);
+            let mut warnings = Vec::new();
+            if let Err(e) = evaluate(self, &params, &mut warnings, action) {
+                out.push(Diagnostic { severity: Severity::Error, subject: subject.clone(), message: e.to_string() });
+            }
+            out.extend(warnings.into_iter().map(|message| Diagnostic { severity: Severity::Warning, subject: subject.clone(), message }));
+        }
+        out
+    }
+}
+
 fn run(s: &mut Session, p: &Value) -> Result<Value> {
+    let Some((reply, result)) = evaluate(s, p, &mut Vec::new(), Action::Solve)? else { unreachable!() };
+    s.store_result(result);
+    Ok(reply)
+}
+
+fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) -> Result<Option<(Value, StepResult)>> {
     let resolve = word(p, "resolve", &[("uniform", false), ("steps", true)])?.unwrap_or(false);
     let at = if p.get("at").is_some() { super::points(p, "at", MAX_AT)? } else { Vec::new() };
-    let mut warnings = Vec::new();
-    let shapes = bodies(s, p, &mut warnings)?;
+    let shapes = bodies(s, p, warnings)?;
     let [shape] = shapes.as_slice() else {
         return Err(refused("several bodies on spline volumes: give one `body` (solve.static.grid solves bonded bodies)".into()));
     };
     let model = &s.model;
     let step = fieldcraft_fcm_step::step(model, opt::<String>(p, "step")?.as_deref())?;
-    let (material, material_name) = fieldcraft_fcm_step::material(model, &shape.name, &mut warnings)?;
+    let (material, material_name) = fieldcraft_fcm_step::material(model, &shape.name, warnings)?;
+    if !model.bonds().is_empty() || !model.connectors().is_empty() {
+        return Err(refused("IGA supports one body without bonds or connectors".into()));
+    }
+    if step.loads.is_empty() && !step.boundary_conditions.iter().any(|name| model.boundary_condition(name).is_some_and(|bc| bc.drives())) {
+        return Err(refused("activate a load or prescribe a nonzero displacement on this step".into()));
+    }
+    let design = s.design.as_deref().ok_or_else(|| refused("no open design".into()))?;
+    if design.bodies.len() != 1 {
+        return Err(refused("IGA requires a design with one solid body".into()));
+    }
+    if step.boundary_conditions.is_empty() {
+        return Err(refused("activate at least one support on a geometry face set".into()));
+    }
+    // Opening the study and editing a definition must never tessellate the CAD body.
+    if action == Action::Checklist {
+        return Ok(None);
+    }
     let diagonal = crate::units::geometry_length(shape.size()?);
     let spacing = length_in(s, p, "spacing", (1e-3, 1.0), diagonal)?.unwrap_or(RELATIVE_SPACING * diagonal);
     let options = Options::new(spacing);
@@ -43,24 +125,22 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         Some(tolerance) => tolerance,
         None => fieldcraft_fcm_step::tolerance(&options, diagonal)?,
     };
-    if !model.bonds().is_empty() || !model.connectors().is_empty() {
-        return Err(refused("IGA supports one body without bonds or connectors".into()));
-    }
-    let measured = shape.measure()?;
     let part = part(shape, tolerance)?;
     let body = [Body { part: &part, material: &material, material_name, options: &options, tolerance }];
-    let supports = fieldcraft_fcm_step::supports(model, &[&part], step, &mut warnings)?.pop().unwrap_or_default();
+    let supports = fieldcraft_fcm_step::iga_supports(model, &[&part], step, warnings)?.pop().unwrap_or_default();
     let mut loads = vec![];
     for name in &step.loads {
         let mut single = step.clone();
         single.loads = std::collections::BTreeSet::from([name.clone()]);
-        loads.push(fieldcraft_fcm_step::loads(model, &body, &single, &mut warnings)?.pop().unwrap_or_default());
+        loads.push(fieldcraft_fcm_step::loads(model, &body, &single, warnings)?.pop().unwrap_or_default());
     }
-    let design = s.design.as_deref().ok_or_else(|| refused("no open design".into()))?;
-    if design.bodies.len() != 1 {
-        return Err(refused("IGA requires a design with one solid body".into()));
-    }
+    fieldcraft_iga_step::check_selections(&part, &supports, &loads, resolve)?;
     let history = design.history_script()?;
+    if action == Action::CheckFaces {
+        return Ok(None);
+    }
+    let measured = shape.measure()?;
+    let mut warnings = std::mem::take(warnings);
     warnings.push("IGA surface stresses are sampled. A peak at a sharp re-entrant edge is not a converged material stress.".into());
     fieldcraft_model::progress::check()?;
     let solved = fieldcraft_iga_step::solve(&Problem {
@@ -107,6 +187,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         "body": part.name(),
         "material": material_name,
         "volumes": solved.volumes,
+        "knot_spans": solved.spans,
         "degree": fieldcraft_iga_step::DEGREE,
         "spacing": spacing,
         "resolve": if resolve { "steps" } else { "uniform" },
@@ -159,6 +240,5 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         faces: (0..tags).map(|tag| GridFace { body: 0, name: part.face_name(tag) }).collect(),
         reactions,
     };
-    s.store_result(StepResult::Grid(Box::new(grid)));
-    Ok(reply)
+    Ok(Some((reply, StepResult::Grid(Box::new(grid)))))
 }

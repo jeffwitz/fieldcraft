@@ -313,6 +313,7 @@ pub static ALL: &[CommandSpec] = &[
     solve::RUN,
     solve::STATIC,
     static_grid::STATIC_GRID,
+    static_iga::MESH_IGA,
     static_iga::STATIC_IGA,
     solve::NONLINEAR,
     solve::FREQUENCY,

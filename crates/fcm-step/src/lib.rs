@@ -265,7 +265,7 @@ impl Part {
     /// The faces `faces` selects that lie on a round surface, with that surface, as the solver
     /// takes them ([`fieldcraft_fcm::Part::curved`]). A face the triangulation has none of is
     /// left out: the solver knows no such face.
-    fn curved(&self, faces: impl Fn(u32) -> bool) -> Vec<(u32, Curved)> {
+    pub fn curved(&self, faces: impl Fn(u32) -> bool) -> Vec<(u32, Curved)> {
         (0u32..)
             .zip(&self.faces)
             .filter(|(tag, _)| faces(*tag) && self.areas.contains_key(tag))
@@ -362,6 +362,16 @@ type Held<'a> = [Option<(f64, &'a str)>; 3];
 /// One body is to be held by some; of several, a body that only bonds hold has none, and the
 /// solver refuses a body that nothing holds.
 pub fn supports(model: &Model, parts: &[&Part], step: &Step, warnings: &mut Vec<String>) -> Result<Vec<Vec<Support>>> {
+    face_supports(model, parts, step, warnings, false)
+}
+
+/// IGA uses the same face selection and component merging as the grid.
+/// Only translations are defined and symmetry needs an actual symmetry face.
+pub fn iga_supports(model: &Model, parts: &[&Part], step: &Step, warnings: &mut Vec<String>) -> Result<Vec<Vec<Support>>> {
+    face_supports(model, parts, step, warnings, true)
+}
+
+fn face_supports(model: &Model, parts: &[&Part], step: &Step, warnings: &mut Vec<String>, iga: bool) -> Result<Vec<Vec<Support>>> {
     let mut held: BTreeMap<(usize, u32), Held> = BTreeMap::new();
     for name in &step.boundary_conditions {
         let what = format!("boundary condition `{}`", short(name));
@@ -373,6 +383,9 @@ pub fn supports(model: &Model, parts: &[&Part], step: &Step, warnings: &mut Vec<
             BoundaryCondition::Fixed { .. } => Some(vec![(0, 0.0), (1, 0.0), (2, 0.0)]),
             BoundaryCondition::Displacement { values, .. } => {
                 if values.iter().skip(3).any(Option::is_some) {
+                    if iga {
+                        return Err(Error::Refused(format!("{what}: IGA has only translations. Remove the prescribed rotations")));
+                    }
                     warnings.push(format!("{what}: its rotations are left out (a solid has none)"));
                 }
                 let translations: Vec<(usize, f64)> = values.iter().take(3).enumerate().filter_map(|(k, v)| v.map(|v| (k, v))).collect();
@@ -399,6 +412,12 @@ pub fn supports(model: &Model, parts: &[&Part], step: &Step, warnings: &mut Vec<
         let on = faces_of(model, parts, target_set(bc.target(), &what)?, &what)?;
         for (index, face) in on.iter().enumerate().flat_map(|(index, faces)| faces.iter().map(move |face| (index, *face))) {
             let Some(part) = parts.get(index) else { continue };
+            if iga
+                && let BoundaryCondition::Symmetry { plane, .. } = bc
+                && part.normal_axis(face) != plane.axis()
+            {
+                return Err(Error::Refused(format!("{what}: symmetry axis does not match face `{}`", short(&part.face_name(face)))));
+            }
             let on_face = match &components {
                 Some(all) => all.clone(),
                 None => match part.normal_axis(face) {

@@ -1374,6 +1374,20 @@ impl ModelApp {
             // A mesher starts from how the mesh it would replace was made (size, order…), so a
             // remesh changes only what is typed (#343).
             let params = match params.as_object() {
+                Some(o) if o.is_empty() && spec.id == "mesh.iga" => {
+                    let mut settings = json!({});
+                    if let [step] = self.session.model.steps()
+                        && let Some((_, edit)) = self.def_edit(browser::Def::Step, &step.name)
+                    {
+                        settings["step"] = json!(step.name);
+                        for key in ["spacing", "resolve"] {
+                            if let Some(value) = edit["method"].get(key) {
+                                settings[key] = value.clone();
+                            }
+                        }
+                    }
+                    settings
+                }
                 Some(o) if o.is_empty() => self.last_mesher_params(spec.id).unwrap_or(params),
                 _ => params,
             };

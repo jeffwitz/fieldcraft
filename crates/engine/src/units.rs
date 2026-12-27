@@ -172,6 +172,7 @@ pub enum Frame {
 pub fn frame(id: &str) -> Frame {
     const INPUT: &[&str] = &["mesh.block", "mesh.export.stl", "mesh.import.orphan"];
     const SI_MESH: &[&str] = &[
+        "mesh.iga",
         "mesh.export.vol",
         "mesh.node.add",
         "mesh.node.remove",
@@ -603,6 +604,7 @@ pub const REPLIES: &[(&str, &[(&str, Dim)])] = &[
     ("solve.static", STATIC),
     ("solve.static.grid", STATIC_GRID),
     ("solve.static.iga", STATIC_IGA),
+    ("mesh.iga", &[("/spacing", Dim::Length)]),
     ("solve.nonlinear", NONLINEAR),
     (
         "solve.heat",

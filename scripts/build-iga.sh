@@ -2,7 +2,7 @@
 # Build the isolated fork with an audited sibling checkout. Never replace a user's checkout.
 set -eu
 cd "$(dirname "$0")/.."
-rev=474be081ea428eb8c1e5b9d030f7e6286afbc0a7
+rev=5dca24899f7777623efaddef819b933692ffe181
 src=../SolidCraftTrivariate
 if ! test -e "$src"; then
     git init -q "$src"

@@ -222,7 +222,7 @@ pub(crate) fn clear_results(app: &mut ModelApp) {
 fn diagnostics(app: &mut ModelApp) -> Arc<Vec<Diagnostic>> {
     let revision = app.session.revision();
     if app.study_checks.0 != Some(revision) {
-        app.study_checks = (Some(revision), Arc::new(app.session.model.check()));
+        app.study_checks = (Some(revision), Arc::new(app.session.setup_diagnostics()));
     }
     Arc::clone(&app.study_checks.1)
 }

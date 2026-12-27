@@ -100,7 +100,7 @@ fn units(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn check(s: &mut Session, _: &Value) -> Result<Value> {
-    let mut diagnostics = s.model.check();
+    let mut diagnostics = s.check_faces();
     if let Some(design) = s.design.as_deref() {
         let surfaces: BTreeSet<_> = s.surfaces.iter().map(|surface| surface.name.as_str()).collect();
         for (set, definition) in s.model.sets() {

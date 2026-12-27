@@ -314,3 +314,62 @@ fn geometry_and_mesh_sources_name_no_fixed_unit() {
     }
     assert!(found.is_empty(), "literal millimetres in what geometry and mesh commands say: {found:#?}");
 }
+
+#[test]
+fn iga_mesh_updates_the_static_method_in_display_units_only() {
+    for system in [MM, INCH, SI] {
+        let (_dir, mut s) = block(system);
+        s.execute("model.step.create", &json!({"name":"Compression","procedure":{"type":"static"}})).unwrap();
+        let size = inch_in(system);
+        let reply = s.execute("mesh.iga", &json!({"step":"Compression","spacing":size,"resolve":"steps"})).unwrap();
+        assert!((reply["spacing"].as_f64().unwrap() - size).abs() < 1e-12);
+        let saved = json!(s.model.steps());
+        let method = &saved[0]["method"];
+        assert_eq!(method["type"], "iga");
+        assert_eq!(method["resolve"], "steps");
+        assert!((method["spacing"].as_f64().unwrap() - 0.0254).abs() < 1e-12);
+        assert!(s.execute("mesh.iga", &json!({"step":"Compression","spacing":size*10.0})).is_err());
+        assert_eq!(saved, json!(s.model.steps()));
+        let checks = s.execute("model.check", &json!({})).unwrap();
+        assert_eq!(checks["ready"], false);
+        assert!(checks["diagnostics"].to_string().contains("section"));
+    }
+}
+
+#[test]
+fn iga_mesh_keeps_geometry_face_sets_and_active_conditions_across_solves() {
+    let (_dir, mut s) = block(MM);
+    let mut run = |cmd, p: Value| s.execute(cmd, &p).unwrap();
+    run("model.set.create", json!({"name":"Part","geometry":[{"body":"Block"}]}));
+    for (name, face) in [("Clamp", "F1:-x"), ("Tip", "F1:+x")] {
+        run("model.set.create", json!({"name":name,"geometry":[{"body":"Block","face":face}]}));
+    }
+    run("model.material.create", json!({"name":"Alloy","elastic":{"type":"isotropic","young":70000,"poisson":0.3},"density":2.7e-9}));
+    run("model.section.create", json!({"name":"Solid","set":"Part","material":"Alloy","kind":{"type":"solid"}}));
+    run("model.boundary_condition.create", json!({"name":"Fixed","target":{"set":"Clamp"},"type":"fixed"}));
+    run("model.load.create", json!({"name":"Push","type":"pressure","set":"Tip","magnitude":0.1}));
+    run("model.load.create", json!({"name":"Weight","type":"gravity","acceleration":[0,0,-9810]}));
+    run("model.step.create", json!({"name":"PushStep","procedure":{"type":"static"},"boundary_conditions":["Fixed"],"loads":["Push","Weight"]}));
+    let mut spans = 0;
+    for spacing in [40., 20.] {
+        run("mesh.iga", json!({"step":"PushStep","spacing":spacing}));
+        let check = run("model.check", json!({}));
+        assert_eq!(check["ready"], true, "{check}");
+        let result = run("solve.run", json!({}));
+        let summary = &result["steps"][0]["summary"];
+        assert_eq!(summary["method"], "iga");
+        assert_eq!(summary["material"], "Alloy");
+        let count = summary["knot_spans"].as_u64().unwrap();
+        assert!(count > spans);
+        spans = count;
+        let area = 50.8 * 25.4;
+        for (d, expected) in [-0.1 * area, 0., -9810. * 2.7e-9 * area * 101.6].into_iter().enumerate() {
+            assert!((summary["applied_total"][d].as_f64().unwrap() - expected).abs() < 1e-7);
+            assert!((summary["reaction_total"][d].as_f64().unwrap() + expected).abs() < 1e-7);
+        }
+    }
+    run("mesh.iga", json!({"step":"PushStep","spacing":20,"resolve":"steps"}));
+    let check = run("model.check", json!({}));
+    assert_eq!(check["ready"], false);
+    assert!(check["diagnostics"].to_string().contains("Uniform"));
+}

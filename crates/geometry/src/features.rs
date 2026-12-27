@@ -450,8 +450,20 @@ impl Design {
     /// makes them from. An error for a design not opened from a timeline.
     pub fn history_script(&self) -> Result<String> {
         let history = self.history.as_deref().ok_or_else(|| crate::Error::Invalid("the design has no feature timeline".into()))?;
-        let commands: Vec<serde_json::Value> =
-            history.doc.features.iter().map(|feature| serde_json::json!({"command": "timeline.add", "params": {"feature": feature}})).collect();
+        // A naming request is editor metadata. Keep evaluated body names,
+        // entity IDs and all construction fields in the analysis export.
+        let commands: Vec<serde_json::Value> = history
+            .doc
+            .features
+            .iter()
+            .map(|feature| {
+                let mut item = serde_json::json!(feature);
+                if let Some(fields) = item.as_object_mut() {
+                    fields.remove("requested_body_names");
+                }
+                serde_json::json!({"command": "timeline.add", "params": {"feature": item}})
+            })
+            .collect();
         let steps = commands.len();
         Ok(serde_json::json!({"omitted": [], "path": null, "script": {"commands": commands}, "steps": steps}).to_string())
     }

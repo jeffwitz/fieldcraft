@@ -121,7 +121,7 @@ pub struct StageState {
 impl Session {
     /// The setup checklist for the current model (one model check).
     pub fn progress(&self) -> Vec<StageState> {
-        let first_error = self.model.check().into_iter().find(|d| d.severity == Severity::Error);
+        let first_error = self.setup_diagnostics().into_iter().find(|d| d.severity == Severity::Error);
         self.progress_given(first_error.map(|d| d.to_string()))
     }
 

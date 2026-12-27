@@ -1853,6 +1853,14 @@ impl ModelApp {
         let notes = crate::reply::import_notes(&o.reply);
         let warnings = crate::message::warning_list(&o.reply);
         let mut done = o.done;
+        if o.command == "solve.run" && let Some(steps) = o.reply["steps"].as_array() {
+            for step in steps {
+                let info = &step["summary"];
+                if let (Some(spans), Some(dofs)) = (info["knot_spans"].as_u64(), info["unknowns"].as_u64()) {
+                    done.push_str(&format!(" · {} · IGA · {spans} spans · {dofs} DOFs", step["step"].as_str().unwrap_or_default()));
+                }
+            }
+        }
         // An opened design says what it holds, then what of the model no longer resolves.
         if o.command == "geometry.open"
             && let Some(held) = crate::message::opened(&o.reply)
