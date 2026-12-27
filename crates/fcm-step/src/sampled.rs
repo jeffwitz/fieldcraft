@@ -150,6 +150,18 @@ pub fn refine<T: Send>(
     tri_face: &[u32],
     read: impl Fn([f64; 3], Option<u32>) -> (f64, T) + Sync + Send,
 ) -> Result<Sampled<T>> {
+    refine_with_edges(points, triangles, tri_face, read, |_, _, _| false)
+}
+
+/// Additional marks operate only on the picture. They share the original
+/// conforming longest-edge closure, interpolation points and resource caps.
+pub fn refine_with_edges<T: Send>(
+    points: &[[f64; 3]],
+    triangles: &[[u32; 3]],
+    tri_face: &[u32],
+    read: impl Fn([f64; 3], Option<u32>) -> (f64, T) + Sync + Send,
+    split: impl Fn(&T, &T, f64) -> bool,
+) -> Result<Sampled<T>> {
     let corners = triangles.iter().flatten().all(|i| (*i as usize) < points.len());
     if !corners || tri_face.len() != triangles.len() {
         return Err(Error::Params("the surface to sample is not a triangulation of its points".into()));
@@ -161,7 +173,7 @@ pub fn refine<T: Send>(
     let (mut triangles, mut tri_face) = (triangles.to_vec(), tri_face.to_vec());
     let mut rounds = 0;
     loop {
-        let marks = mark(&points, &spacings, &triangles);
+        let marks = mark(&points, &spacings, &triangles, |a, b, h| split(&values[a as usize], &values[b as usize], h));
         // The sides to halve, in order: the midpoint of the k-th is the k-th point added.
         let halved: Vec<(u32, u32)> = marks.sides.iter().zip(&marks.halved).filter(|(_, h)| **h).map(|(s, _)| *s).collect();
         let stopped = if halved.is_empty() {
@@ -227,7 +239,7 @@ struct Marks {
 /// The sides of `triangles` to halve: each longer than the spacing at either of its ends, and
 /// then, until none is left, the longest side of every triangle that has a side halved (the
 /// lowest of equally long ones; see the module).
-fn mark(points: &[[f64; 3]], spacings: &[f64], triangles: &[[u32; 3]]) -> Marks {
+fn mark(points: &[[f64; 3]], spacings: &[f64], triangles: &[[u32; 3]], split: impl Fn(u32, u32, f64) -> bool) -> Marks {
     // Every side of every triangle (triangle t's side k is 3 t + k), sorted: one run a side.
     let mut keyed: Vec<((u32, u32), usize)> = Vec::with_capacity(3 * triangles.len());
     for (t, tri) in triangles.iter().enumerate() {
@@ -249,7 +261,8 @@ fn mark(points: &[[f64; 3]], spacings: &[f64], triangles: &[[u32; 3]]) -> Marks 
     }
     let limit = |i: u32| spacings.get(i as usize).copied().unwrap_or(f64::INFINITY);
     let lengths: Vec<f64> = unique.iter().map(|&(a, b)| frame::norm(frame::sub(at(points, a), at(points, b)))).collect();
-    let mut halved: Vec<bool> = unique.iter().zip(&lengths).map(|(&(a, b), length)| *length > limit(a).min(limit(b))).collect();
+    let mut halved: Vec<bool> =
+        unique.iter().zip(&lengths).map(|(&(a, b), length)| *length > limit(a).min(limit(b)) || split(a, b, *length)).collect();
     let length = |id: usize| lengths.get(id).copied().unwrap_or(0.0);
     let longest: Vec<usize> = of
         .chunks(3)

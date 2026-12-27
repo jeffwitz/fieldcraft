@@ -171,6 +171,7 @@ pub(crate) enum Want {
 impl Want {
     fn fits(self, s: &Session, step: &str) -> bool {
         s.latest_result(step).is_some_and(|(r, _)| match (self, r.kind()) {
+            (Want::Mesh("results.path"), _) if r.grid().is_some_and(|g| g.native.is_some()) => true,
             (Want::Mesh(_), _) => r.on_mesh("").is_ok(),
             (Want::Any, _) | (Want::Frames | Want::Fluid, Kind::Fluid(_)) => true,
             (Want::Modes, Kind::Frequency(_) | Kind::Buckling(_) | Kind::Cavity(_)) => true,

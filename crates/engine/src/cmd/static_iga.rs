@@ -176,6 +176,9 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
         tolerance,
         at: &at,
     })?;
+    if solved.sampled.stopped.is_some() {
+        warnings.push("Surface sampling reached its limit. Use a path through the native field to check local peaks.".into());
+    }
     let unread = solved.sampled.values.iter().filter(|v| v.is_none()).count();
     if unread > 0 {
         warnings.push(format!("{unread} points of the drawn surface are on no volume: they show no value"));
@@ -251,6 +254,7 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
     };
     let tags = solved.sampled.tri_face.iter().copied().max().map_or(0, |t| t + 1);
     let grid = GridResult {
+        native: Some(solved.native),
         iga: true,
         design: DesignStamp::of(s.design.as_ref()),
         bodies: vec![part.name().to_string()],

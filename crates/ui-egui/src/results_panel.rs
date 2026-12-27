@@ -276,6 +276,14 @@ fn legend_layout(plot: &Plot, painter: &egui::Painter, view: Rect, rect: Rect, a
         let scale = l.max.1.abs().max(l.min.1.abs());
         lines.push((format!("Legend clamped to {} … {}", number_in(l.bands.min, scale), number_in(l.bands.max, scale)), t.warm));
     }
+    if let Some(l) = &plot.contour
+        && l.field == Field::VonMises
+        && let Some(q) = l.p99
+        && q > 0.
+        && l.max.1 > 5. * q
+    {
+        lines.push(("Local peak · check a path away from the edge".into(), t.warm));
+    }
     if let Some((lo, hi)) = plot.contour.as_ref().and_then(|l| l.wall) {
         let scale = lo.abs().max(hi.abs());
         lines.push((format!("Wall layer beyond range: {} … {}", number_in(lo, scale), number_in(hi, scale)), t.text_dim));
@@ -657,6 +665,25 @@ fn rows(app: &mut ModelApp, plot: &Plot, ui: &mut egui::Ui, t: &Tokens) {
     // singular peak (#191).
     if let Some(l) = &plot.contour {
         let unit = l.field.unit(&plot.result, &plot.units).map(|u| format!(" {u}")).unwrap_or_default();
+        if let Some(q) = l.p99 {
+            kit::row(ui, "Raw peak", |ui| {
+                kit::text(ui,&format!("{}{}",number(l.max.1),unit),kit::Text::Cell)
+                .backing_on_hover_text("Largest sampled value. Stress at a sharp edge or end of a support may keep growing with refinement. Compare paths at fixed distances.")
+            });
+            if q > l.min.1 && q < l.max.1 {
+                kit::row(ui, "Colour scale", |ui| {
+                    ui.horizontal_wrapped(|ui|{
+                        if kit::button(ui,"99% area",kit::Button::Normal)
+                            .backing_on_hover_text(format!("Limit colours to {}{} on the visible reference surface. Values above it keep the top colour. The peak and probes stay unchanged. This is a display aid only.",number(q),unit)).clicked(){
+                            run.push(("results.contour",json!({"step":plot.view.step,"field":"von_mises","range":{"max":q}})));
+                        }
+                        if kit::button(ui,"Full",kit::Button::Normal).clicked(){
+                            run.push(("results.contour",json!({"step":plot.view.step,"field":"von_mises","range":"auto"})));
+                        }
+                    })
+                });
+            }
+        }
         for (label, key, set, value) in
             [("Legend max", "max", plot.view.range_max, l.bands.max), ("Legend min", "min", plot.view.range_min, l.bands.min)]
         {

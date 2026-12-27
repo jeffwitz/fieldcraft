@@ -12,7 +12,7 @@ use crate::{CommandKind, CommandSpec, EngineError, Result, Session, StepResult};
 pub const PATH: CommandSpec = CommandSpec {
     id: "results.path",
     label: "Path Plot",
-    params: r#"{"step":"Load","field":"stress_xx","points":[[20,5,20],[80,5,20]],"samples":101,"frame":null,"mode":null,"path":"top-fibre.csv"} — interpolate the existing nodal scalar field with the containing solid element's shape functions along 2 to 1000 reference-coordinate polyline points, at equally spaced arc-length stations (2 to 10000 samples, default 101). Supports tet4/tet10/wedge6/pyramid5/pyramid13/hex8/hex20, including curved quadratic geometry; shell, beam, rod and 2D elements in the model are left out. Outside elements gives null, never nearest-node values; unresolved inverse searches are errors. Shared faces use the lowest element label. Stale results, unavailable intermediate fields and categorical contact_status are refused. The fatigue fields of a linear static step with a fatigue assessment (fatigue_log_life, fatigue_damage, fatigue_safety_factor) plot too. Nonlinear stored frames give displacements, and stress and contact fields where the step saved them; temperature requires omitted/null frame. `frame` is from 0 and `mode` from 1; omitted/null frame selects the final state, and omitted/null mode selects mode 1. Optional CSV is distance,x,y,z,value in the same display units as the reply, with empty values at gaps; an infinite factor of safety (an unstressed point) is \"infinity\" in the reply and the CSV. Replies {step,field,distance,xyz,values,elements,units}. The index is cached per exact result/definition; caps are 500000 mesh elements, 2000000 result nodes, 96 MiB index allocations, 4096 candidates per station, 2000000 total BVH visits, 14000000 separately capped construction basis/enclosure work units and 4000000 query basis/enclosure work units. Construction and sampling report progress and support cancellation."#,
+    params: r#"{"step":"Load","field":"stress_xx","points":[[20,5,20],[80,5,20]],"samples":101,"frame":null,"mode":null,"path":"top-fibre.csv"} — evaluate the live IGA displacement or stress in the reference solid (gaps are null, no element numbers), or interpolate the FEM nodal scalar field with the containing solid element's shape functions along 2 to 1000 reference-coordinate polyline points, at equally spaced arc-length stations (2 to 10000 samples, default 101). Supports tet4/tet10/wedge6/pyramid5/pyramid13/hex8/hex20, including curved quadratic geometry; shell, beam, rod and 2D elements in the model are left out. Outside elements gives null, never nearest-node values; unresolved inverse searches are errors. Shared faces use the lowest element label. Stale results, unavailable intermediate fields and categorical contact_status are refused. The fatigue fields of a linear static step with a fatigue assessment (fatigue_log_life, fatigue_damage, fatigue_safety_factor) plot too. Nonlinear stored frames give displacements, and stress and contact fields where the step saved them; temperature requires omitted/null frame. `frame` is from 0 and `mode` from 1; omitted/null frame selects the final state, and omitted/null mode selects mode 1. Optional CSV is distance,x,y,z,value in the same display units as the reply, with empty values at gaps; an infinite factor of safety (an unstressed point) is \"infinity\" in the reply and the CSV. Replies {step,field,distance,xyz,values,elements,units}. The index is cached per exact result/definition; caps are 500000 mesh elements, 2000000 result nodes, 96 MiB index allocations, 4096 candidates per station, 2000000 total BVH visits, 14000000 separately capped construction basis/enclosure work units and 4000000 query basis/enclosure work units. Construction and sampling report progress and support cancellation."#,
     form: Some(super::forms::RESULTS_PATH),
     kind: CommandKind::Session,
     requires: &[crate::requirement::Requirement::Result],
@@ -146,6 +146,64 @@ pub(super) fn path_index(s: &mut Session, step: &str, result: &Arc<StepResult>) 
     s.path_index.index(&s.model, result, definition)
 }
 
+fn native_path(
+    result: &Arc<StepResult>,
+    native: &fieldcraft_iga_step::NativeField,
+    field: Field,
+    pick: Pick,
+    points: Vec<[f64; 3]>,
+    samples: usize,
+) -> Result<crate::path::Plot> {
+    let (distance, xyz) = crate::path::stations(&points, samples)?;
+    let mut values = Vec::with_capacity(samples);
+    let mut offsets = Vec::with_capacity(samples);
+    for &p in &xyz {
+        fieldcraft_model::progress::check()?;
+        let read = native.at(p);
+        offsets.push(read.map(|(u, _)| u));
+        let Some((u, t)) = read else {
+            values.push(None);
+            continue;
+        };
+        let v = match field {
+            Field::Displacement => u[0].hypot(u[1]).hypot(u[2]),
+            Field::DisplacementX => u[0],
+            Field::DisplacementY => u[1],
+            Field::DisplacementZ => u[2],
+            Field::StressXx => t[0],
+            Field::StressYy => t[1],
+            Field::StressZz => t[2],
+            Field::StressXy => t[3],
+            Field::StressXz => t[4],
+            Field::StressYz => t[5],
+            Field::VonMises => fieldcraft_fem::von_mises(&t),
+            Field::MaxPrincipal => fieldcraft_fem::principal(&t)[0],
+            Field::MidPrincipal => fieldcraft_fem::principal(&t)[1],
+            Field::MinPrincipal => fieldcraft_fem::principal(&t)[2],
+            _ => return Err(EngineError::invalid("field", "use displacement or stress for IGA paths")),
+        };
+        if !v.is_finite() {
+            return Err(EngineError::invalid("points", "non-finite IGA field on the path"));
+        }
+        values.push(Some(v));
+    }
+    Ok(crate::path::Plot {
+        step: result.step().to_owned(),
+        field,
+        pick,
+        mode: None,
+        points,
+        distance,
+        xyz,
+        values,
+        elements: vec![None; samples],
+        natural: vec![None; samples],
+        native_offsets: Some(offsets),
+        result: Arc::downgrade(result),
+        fatigue: None,
+    })
+}
+
 fn path(s: &mut Session, p: &Value) -> Result<Value> {
     fieldcraft_model::progress::check()?;
     let step = step_for(s, p, Want::Mesh("results.path"))?;
@@ -164,18 +222,23 @@ fn path(s: &mut Session, p: &Value) -> Result<Value> {
     if path.as_ref().is_some_and(|p| p.ends_with(['/', '\\'])) {
         return Err(EngineError::invalid("path", "name a CSV file, not a directory path ending in a separator"));
     }
-    let index = path_index(s, &step, &result)?;
-    let values = s.field_values(&result, field, pick)?;
-    // An infinite fatigue life interpolates to no number: say where the plot is infinite (a mark
-    // sampled the same way, at least one half) so that it is not read as "outside the part".
-    let infinite: Option<Vec<Option<bool>>> = if field == Field::FatigueLogLife {
-        let marks: Vec<f64> = values.iter().map(|v| if *v == f64::INFINITY { 1.0 } else { 0.0 }).collect();
-        let m = index.sample(&s.model, &result, field, pick, points.clone(), samples, &marks)?;
-        Some(m.values.iter().map(|v| v.map(|v| v >= 0.5)).collect())
+    let (plot, infinite) = if let Some(field3) = result.grid().and_then(|g| g.native.as_ref()) {
+        (Arc::new(native_path(&result, field3, field, pick, points, samples)?), None)
     } else {
-        None
+        let index = path_index(s, &step, &result)?;
+        let values = s.field_values(&result, field, pick)?;
+        // An infinite fatigue life interpolates to no number: say where the plot is infinite (a mark
+        // sampled the same way, at least one half) so that it is not read as "outside the part".
+        let infinite: Option<Vec<Option<bool>>> = if field == Field::FatigueLogLife {
+            let marks: Vec<f64> = values.iter().map(|v| if *v == f64::INFINITY { 1.0 } else { 0.0 }).collect();
+            let m = index.sample(&s.model, &result, field, pick, points.clone(), samples, &marks)?;
+            Some(m.values.iter().map(|v| v.map(|v| v >= 0.5)).collect())
+        } else {
+            None
+        };
+        let plot = Arc::new(index.sample(&s.model, &result, field, pick, points, samples, &values)?);
+        (plot, infinite)
     };
-    let plot = Arc::new(index.sample(&s.model, &result, field, pick, points, samples, &values)?);
     let shown = |q, v| s.units().express(q, v).map_err(|e| EngineError::Params(e.to_string()));
     let distance = plot.distance.iter().map(|v| shown(Quantity::Length, *v)).collect::<Result<Vec<_>>>()?;
     let xyz = plot
@@ -204,6 +267,9 @@ fn path(s: &mut Session, p: &Value) -> Result<Value> {
     let mut reply = json!({"step":step,"field":field.id(),"frame":pick.frame,"mode":shown_mode,"distance":distance,"xyz":xyz,"values":json_values,"elements":plot.elements,
         "units":{"distance":s.units().symbol(Quantity::Length),"xyz":s.units().symbol(Quantity::Length),"value":field.unit(&result,s.units())},
         "field_title":field.title(&result,s.units()),"configuration":"reference","samples":samples});
+    if plot.native_offsets.is_some() {
+        reply["evaluation"] = json!("native_iga");
+    }
     if let Some(infinite) = &infinite {
         reply["infinite_life"] = json!(infinite);
     }

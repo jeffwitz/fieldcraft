@@ -40,7 +40,29 @@ pub struct Problem<'a> {
     pub at: &'a [[f64; 3]],
 }
 
+/// Immutable live solution shared with the host for reference-coordinate probes.
+/// Identity matters for stale plots. No stiffness matrix or factorisation is kept.
+#[derive(Clone)]
+pub struct NativeField(std::sync::Arc<Field>);
+impl std::fmt::Debug for NativeField {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NativeField").field("unknowns", &self.0.unknowns()).finish()
+    }
+}
+impl PartialEq for NativeField {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl NativeField {
+    /// SI query. Display tessellation tolerance must not bridge a gap in a path.
+    pub fn at(&self, x: [f64; 3]) -> Read {
+        let reach = f64::EPSILON.sqrt() * self.0.spacing();
+        self.0.at(x.map(|c| c / MM), reach).map(|(u, s)| (u.map(|c| c * MM), s.map(|c| c * MPA)))
+    }
+}
 pub struct Solved {
+    pub native: NativeField,
     pub volumes: usize,
     pub unknowns: usize,
     pub spans: usize,
@@ -209,10 +231,28 @@ pub fn solve(problem: &Problem) -> Result<Solved> {
     let read = |x: [f64; 3]| -> Read { field.at(x.map(|c| c / MM), reach).map(|(u, s)| (u.map(|c| c * MM), s.map(|c| c * MPA))) };
     let spacing = problem.spacing / DEGREE as f64;
     let surface = part.surface();
-    let sampled = sampled::refine(surface.points(), surface.triangles(), surface.tri_face(), |x, _| match read(x) {
-        Some(v) => (spacing, Some(v)),
-        None => (f64::INFINITY, None),
-    })?;
+    // A very fine restraint knot at a single corner otherwise colours an
+    // entire coarse triangle. Add actual field evaluations when a surface
+    // edge traverses a large stress contrast. Never average the peak.
+    let scale = (2. * material.young * energy(&field) / (field.volume() * MM.powi(3))).sqrt();
+    let contrast = |a: &Read, b: &Read, h: f64| {
+        if h <= spacing / 128. {
+            return false;
+        }
+        let (Some((_, sa)), Some((_, sb))) = (a, b) else { return false };
+        let (a, b) = (fieldcraft_fem::von_mises(sa), fieldcraft_fem::von_mises(sb));
+        a.max(b) > 3. * scale && (a - b).abs() > 0.6 * a.max(b)
+    };
+    let sampled = sampled::refine_with_edges(
+        surface.points(),
+        surface.triangles(),
+        surface.tri_face(),
+        |x, _| match read(x) {
+            Some(v) => (spacing, Some(v)),
+            None => (f64::INFINITY, None),
+        },
+        contrast,
+    )?;
     let point_faces = sampled.point_faces();
     let (max_von_mises, max_displacement) = peaks(&sampled, &point_faces);
     let mut reactions: BTreeMap<u32, [f64; 3]> = BTreeMap::new();
@@ -237,6 +277,7 @@ pub fn solve(problem: &Problem) -> Result<Solved> {
         point_faces,
         max_von_mises,
         max_displacement,
+        native: NativeField(std::sync::Arc::new(field)),
     })
 }
 

@@ -359,6 +359,9 @@ fn iga_mesh_keeps_geometry_face_sets_and_active_conditions_across_solves() {
         let summary = &result["steps"][0]["summary"];
         assert_eq!(summary["method"], "iga");
         assert_eq!(summary["material"], "Alloy");
+        let path = run("results.path", json!({"step":"PushStep","field":"von_mises","points":[[-1.,10.,10.],[103.,10.,10.]],"samples":53}));
+        assert_eq!(path["evaluation"], "native_iga");
+        assert!(path["values"][0].is_null() && path["values"][1].is_number() && path["values"][52].is_null());
         let count = summary["knot_spans"].as_u64().unwrap();
         assert!(count > spans);
         spans = count;

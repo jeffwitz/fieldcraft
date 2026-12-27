@@ -313,6 +313,8 @@ impl PartialEq for DesignStamp {
 /// ([`StepResult::on_mesh`]), and files do not keep it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GridResult {
+    /// Direct material queries for a live cubic solution, independent of the display triangles.
+    pub native: Option<fieldcraft_iga_step::NativeField>,
     /// This sampled field came from native spline volumes.
     pub iga: bool,
     /// The design it was solved on: the result is current only while the session's is that one.

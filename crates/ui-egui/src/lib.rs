@@ -82,6 +82,7 @@ pub mod spacemouse;
 pub mod spacemouse_settings;
 pub mod start;
 pub mod status_bar;
+mod stress_scale;
 pub mod study;
 pub mod theme;
 pub mod timeline;

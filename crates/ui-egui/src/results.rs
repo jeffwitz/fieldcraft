@@ -43,6 +43,7 @@ pub struct Contour {
     pub values: Vec<f64>,
     /// A finite-volume step's wall layer, left out of the automatic range: its extremes when they lie beyond it.
     pub wall: Option<(f64, f64)>,
+    pub p99: Option<f64>,
 }
 
 impl Contour {
@@ -368,7 +369,15 @@ pub fn prepare(session: &Session, base: &DisplayMesh, pick: Pick, bodies: &[&str
         let cell = |field: Field, (k, v): (usize, f64)| (u32::try_from(k).unwrap_or(u32::MAX), field.shown(result, v, units));
         let contour = flow.as_ref().and_then(|p| p.contour.as_ref()).map(|c| {
             let bands = Bands { min: c.field.shown(result, c.bands.min, units), max: c.field.shown(result, c.bands.max, units), ..c.bands };
-            Arc::new(Contour { field: c.field, bands, min: cell(c.field, c.min), max: cell(c.field, c.max), values: Vec::new(), wall: None })
+            Arc::new(Contour {
+                field: c.field,
+                bands,
+                min: cell(c.field, c.min),
+                max: cell(c.field, c.max),
+                values: Vec::new(),
+                wall: None,
+                p99: None,
+            })
         });
         return Some(Prepared { scale: 0.0, contour, flow: flow.map(Arc::new), unavailable: false, waiting: false, flow_error });
     }
@@ -438,7 +447,12 @@ pub fn prepare(session: &Session, base: &DisplayMesh, pick: Pick, bodies: &[&str
             (min, max)
         };
         let wall = layer.and_then(|l| l.beyond(bands.min, bands.max));
-        Some(Arc::new(Contour { field, bands, min, max, values, wall }))
+        let p99 = if current && !view.animate && field == Field::VonMises && matches!(result.kind(),Kind::Static(r) if r.nonlinear.is_none()) {
+            crate::stress_scale::surface_limit(base, result.nodes(), &values)
+        } else {
+            None
+        };
+        Some(Arc::new(Contour { field, bands, min, max, values, wall, p99 }))
     });
     // A finite-volume step's field is nodal, coloured on the mesh; its streamlines go over it.
     let (flow, flow_error) = match matches!(result.kind(), Kind::FluidFv(_)).then(|| trace(session, view, result, pick, base, bodies)) {
@@ -1222,6 +1236,7 @@ pub(crate) mod tests {
             max: (1, 35.0),
             values,
             wall: None,
+            p99: None,
         }));
         let p = plot(&s, &base, &[], Some(0), &prepared).unwrap();
         assert!(Arc::ptr_eq(p.contour.as_ref().unwrap(), prepared.contour.as_ref().unwrap()));

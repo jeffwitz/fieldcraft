@@ -86,6 +86,8 @@ pub struct Plot {
     pub xyz: Vec<[f64; 3]>,
     pub values: Vec<Option<f64>>,
     pub elements: Vec<Option<u32>>,
+    /// SI displacement at native IGA stations. No fictitious element labels.
+    pub native_offsets: Option<Vec<Option<[f64; 3]>>>,
     /// At most 10000 triples; the exact accepted location, for deformation of the overlay.
     pub natural: Vec<Option<[f64; 3]>>,
     pub result: Weak<StepResult>,
@@ -121,6 +123,11 @@ impl Plot {
             return None;
         }
         let point = *self.xyz.get(index)?;
+        if let Some(offsets) = &self.native_offsets {
+            let u = offsets.get(index).copied().flatten()?;
+            let shown = [0, 1, 2].map(|i| point[i] + factor * u[i]);
+            return shown.iter().all(|v| v.is_finite()).then_some(shown);
+        }
         if factor == 0.0 {
             return Some(point);
         }
@@ -457,6 +464,7 @@ impl Index {
             distance,
             values: Vec::with_capacity(samples),
             elements: Vec::with_capacity(samples),
+            native_offsets: None,
             natural: Vec::with_capacity(samples),
             xyz,
             result: Arc::downgrade(result),

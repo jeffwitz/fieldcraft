@@ -484,6 +484,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         .map(|(body, tag)| GridFace { body: *body, name: parts.get(*body).map_or_else(|| format!("face {tag}"), |part| part.face_name(*tag)) })
         .collect();
     let grid = GridResult {
+        native: None,
         iga: false,
         design: DesignStamp::of(s.design.as_ref()),
         bodies: names.iter().map(|name| name.to_string()).collect(),

@@ -161,7 +161,19 @@ impl ModelApp {
         let Some(hit) = plot.display.hit_element_face(origin, dir) else { return true };
         let Some(triangle) = plot.display.tris.get(hit.index) else { return true };
         let Some(weights) = barycentric(triangle.p, origin + dir * hit.t) else { return true };
-        let Some(point) = fieldcraft_engine::path::reference_surface_point(&self.session.model, triangle.element, triangle.nodes, weights) else {
+        let reference = if let Some(grid) = plot.result.grid().filter(|g| g.native.is_some()) {
+            let mut p = [0.; 3];
+            for (n, w) in triangle.nodes.into_iter().zip(weights) {
+                let Some(x) = grid.display.node_position(n) else { return true };
+                for (d, v) in [x.x, x.y, x.z].into_iter().enumerate() {
+                    p[d] += w * v;
+                }
+            }
+            Some(p)
+        } else {
+            fieldcraft_engine::path::reference_surface_point(&self.session.model, triangle.element, triangle.nodes, weights)
+        };
+        let Some(point) = reference else {
             return true;
         };
         if let Some(editor) = self.path_editor.as_mut() {
@@ -471,7 +483,11 @@ pub fn overlay(app: &mut ModelApp, painter: &egui::Painter, rect: Rect, t: &Toke
     let mut previous = None;
     for start in (0..path.xyz.len()).step_by(stride) {
         let end = (start + stride).min(path.xyz.len());
-        if path.elements.get(start..end).unwrap_or_default().iter().any(Option::is_none) {
+        let gap = match &path.native_offsets {
+            Some(u) => u[start..end].iter().any(Option::is_none),
+            None => path.elements[start..end].iter().any(Option::is_none),
+        };
+        if gap {
             previous = None;
             continue;
         }
