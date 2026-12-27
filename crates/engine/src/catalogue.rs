@@ -454,6 +454,7 @@ pub static CATALOGUE: &[Capability] = &[
         "Structured hex mesh of a body: automatic, or extruded, swept, revolved, mapped or decomposed (the Method drop-down)",
         &["mesh.hex.mapped", "mesh.hex.detect", "mesh.hex.extrude", "mesh.hex.sweep"],
     ).short("Hex"),
+    ready("mesh.hex.native", "Trivariate Hex20", Mesh, "Volume", "Conforming Hex20 from a single constructive design. Keeps geometry face sets.").short("Hex20"),
     ready("mesh.iga", "IGA Mesh", Mesh, "Volume", "Select cubic IGA for a static step and set knot spacing and grading. Solve builds the spans.").short("IGA"),
     ready(
         "mesh.tet.generate",

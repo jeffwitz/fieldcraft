@@ -73,6 +73,7 @@ mod spacemouse;
 pub mod spacemouse_driver;
 mod static_grid;
 mod static_iga;
+mod native_hex;
 pub(crate) mod stitch;
 mod supports;
 mod symmetry;
@@ -314,6 +315,7 @@ pub static ALL: &[CommandSpec] = &[
     solve::STATIC,
     static_grid::STATIC_GRID,
     static_iga::MESH_IGA,
+    native_hex::COMMAND,
     static_iga::STATIC_IGA,
     solve::NONLINEAR,
     solve::FREQUENCY,

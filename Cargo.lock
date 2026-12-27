@@ -2773,6 +2773,8 @@ dependencies = [
  "fieldcraft-fem",
  "fieldcraft-mesh",
  "fieldcraft-model",
+ "num-traits",
+ "solidcraft-trivariate",
 ]
 
 [[package]]

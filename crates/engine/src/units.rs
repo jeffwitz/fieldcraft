@@ -965,6 +965,7 @@ const GEOMETRY_REPLIES: &[(&str, Numbers)] = &[
         ],
     ),
     ("mesh.hex.generate", MESHED),
+    ("mesh.hex.native", &[("/size", Dim::Length)]),
     (
         "mesh.hex.detect",
         &[
@@ -1022,6 +1023,7 @@ const GEOMETRY_REPLIES: &[(&str, Numbers)] = &[
 const STATIC: &[(&str, Dim)] = &[
     ("/max_displacement/value", Dim::Length),
     ("/max_von_mises/value", Dim::Stress),
+    ("/half_load_work", Dim::Of(Quantity::Energy)),
     ("/applied_total", Dim::Force),
     ("/reaction_total", Dim::Force),
     ("/reference_points/*/displacement", Dim::Motion),

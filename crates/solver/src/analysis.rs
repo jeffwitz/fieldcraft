@@ -622,6 +622,12 @@ pub(crate) fn budget(limits: &Limits, mesh: &Mesh, graph: &NodeGraph, matrices: 
 /// A model that is one sector of a cyclic part ([`fieldcraft_model::CyclicSymmetry`]) is solved as
 /// the whole part, in static steps only (`crate::cyclic`).
 pub fn solve_static(model: &Model, step: Option<&str>, limits: &Limits) -> Result<StaticResult> {
+    solve_static_with_work(model,step,limits).map(|(r,_)|r)
+}
+
+/// Half the assembled load dotted into the solution, equal to strain energy
+/// for linear elasticity with homogeneous supports and no initial strains.
+pub fn solve_static_with_work(model:&Model,step:Option<&str>,limits:&Limits)->Result<(StaticResult,f64)> {
     // A job cancelled before it starts stops here, before any setup work.
     fieldcraft_model::progress::check()?;
     let resolved = model.resolve_sector()?;
@@ -633,11 +639,15 @@ pub fn solve_static(model: &Model, step: Option<&str>, limits: &Limits) -> Resul
     crate::system::refuse_contact_in_step(model, step, "linear static")?;
     let mesh = Mesh::new(model, &resolved, limits.max_dofs)?;
     let sector = Sector::new(model, &resolved, &mesh, step)?;
-    static_on(&Setup { model, resolved: &resolved, mesh: &mesh, step, sector: sector.as_ref() }, limits)
+    static_work(&Setup { model, resolved: &resolved, mesh: &mesh, step, sector: sector.as_ref() }, limits)
 }
 
 /// Static equilibrium on an already validated step and mesh, also used for a buckling preload.
 pub(crate) fn static_on(setup: &Setup<'_>, limits: &Limits) -> Result<StaticResult> {
+    static_work(setup, limits).map(|(r, _)| r)
+}
+
+fn static_work(setup: &Setup<'_>, limits: &Limits) -> Result<(StaticResult, f64)> {
     fieldcraft_model::progress::check()?;
     let (model, resolved, mesh, step, sector) = (setup.model, setup.resolved, setup.mesh, setup.step, setup.sector);
     let mut warnings: Vec<String> = resolved.warnings.iter().map(ToString::to_string).chain(mesh.warnings.iter().cloned()).collect();
@@ -831,7 +841,8 @@ pub(crate) fn static_on(setup: &Setup<'_>, limits: &Limits) -> Result<StaticResu
             ));
         }
     }
-    Ok(StaticResult {
+    let half_work = 0.5 * u.iter().zip(&f).map(|(a, b)| a * b).sum::<f64>();
+    Ok((StaticResult {
         step: step.name.clone(),
         nodes: mesh.labels.clone(),
         displacement,
@@ -853,7 +864,7 @@ pub(crate) fn static_on(setup: &Setup<'_>, limits: &Limits) -> Result<StaticResu
         nonlinear: None,
         contacts: Vec::new(),
         plastic_strain: Vec::new(),
-    })
+    }, half_work))
 }
 
 struct ShiftInvert<'a> {

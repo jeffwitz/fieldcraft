@@ -269,6 +269,7 @@ pub const BACKGROUND: &[&str] = &[
     "deck.read",
     "mesh.tet.generate",
     "mesh.hex.generate",
+    "mesh.hex.native",
     "mesh.hex.sweep",
     "mesh.hex.mapped",
     "mesh.hex.blocks",

@@ -4149,6 +4149,7 @@ pub const SOLVE_STATIC_GRID: &[Field] = &[
     MAX_FACTOR,
     THREADS,
 ];
+pub const NATIVE_HEX: &[Field] = &[above_zero("size","Target element size",D::Length).help("Generate a conforming quadratic hex mesh using the design history. Independent of FEM seeds.").req()];
 pub const MESH_IGA: &[Field] = &[
     reference("step", "Static step", C::Step).help("Use cubic IGA on this step. Solve builds the spans on the original geometry.").req(),
     above_zero("spacing", "Knot spacing", D::Length)

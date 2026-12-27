@@ -243,3 +243,4 @@ fn peaks(sampled: &Sampled<Read>, faces: &[Option<u32>]) -> (Option<Peak>, Optio
     }
     (stress, travel)
 }
+pub mod hex;

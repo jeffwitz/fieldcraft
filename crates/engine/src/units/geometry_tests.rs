@@ -416,3 +416,21 @@ fn iga_source_tracks_construction_not_the_same_boundary_or_an_import_timeline() 
     assert!(native.execute("solve.run", &json!({})).unwrap_err().to_string().contains("B-rep"));
     native.execute("model.step.edit", &change("mesh")).unwrap();
 }
+
+#[test]
+fn native_hex_keeps_the_previous_mesh_on_refusal_and_requires_construction() {
+    let (dir, mut native) = block(MM);
+    let params = json!({"size":5.0});
+    let reply = native.execute("mesh.hex.native", &params).unwrap();
+    assert_eq!(reply["kind"], "hex20");
+    assert!(reply["boundary_faces"].as_u64().unwrap() > 0);
+    let before = native.execute("mesh.quality", &json!({})).unwrap();
+    assert_eq!(before["valid"], reply["elements"]);
+    assert!(native.execute("mesh.hex.native", &json!({"size": 0})).is_err());
+    assert_eq!(native.execute("mesh.quality", &json!({})).unwrap(), before);
+    let path = dir.path().join("exchange.step");
+    native.execute("geometry.export.step", &json!({"path":path})).unwrap();
+    let mut imported = Session::default();
+    imported.execute("geometry.open", &json!({"path":path})).unwrap();
+    assert!(imported.execute("mesh.hex.native", &params).unwrap_err().to_string().contains("B-rep"));
+}

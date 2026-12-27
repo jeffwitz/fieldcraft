@@ -12,7 +12,7 @@ use fieldcraft_model::{BoxFace, DisplaySystem, Model, Procedure, SectionKind};
 use fieldcraft_parallel as parallel;
 use fieldcraft_solver::{
     FrequencyOptions, HarmonicOptions, Limits, Location, MassKind, StaticResult, StepResult as ImplicitResult, solve_buckle, solve_cavity,
-    solve_frequency, solve_harmonic, solve_heat, solve_magnetostatic, solve_nonlinear_chain, solve_static,
+    solve_frequency, solve_harmonic, solve_heat, solve_magnetostatic, solve_nonlinear_chain,
 };
 use serde_json::{Value, json};
 
@@ -387,10 +387,11 @@ fn run_static(s: &mut Session, p: &Value) -> Result<Value> {
     let limits = limits(p)?;
     let step = opt::<String>(p, "step")?;
     let model = &s.model;
-    let r = with_threads(threads(s, p)?, || solve_static(model, step.as_deref(), &limits))?;
+    let (r, work) = with_threads(threads(s, p)?, || fieldcraft_solver::solve_static_with_work(model, step.as_deref(), &limits))?;
 
     let summary = json!({
         "step": r.step,
+        "half_load_work": work,
         "dofs": r.stats.dofs,
         "equations": r.stats.equations,
         "factor_entries": r.stats.factor_entries,
