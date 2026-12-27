@@ -1,0 +1,16 @@
+[package]
+name = "fieldcraft-iga-step"
+description = "A static step solved on the part's own spline volumes: the design's history made into volumes, the model's supports and loads put on their caps, and the field sampled on the body's surface"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+fieldcraft-model = { workspace = true }
+fieldcraft-fem = { workspace = true }
+fieldcraft-fcm = { workspace = true }
+fieldcraft-fcm-step = { workspace = true }
+column-elasticity = { path = "../../../SolidCraftTrivariate/tools/column-elasticity" }

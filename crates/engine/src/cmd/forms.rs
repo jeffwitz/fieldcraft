@@ -4119,6 +4119,20 @@ pub const SOLVE_STATIC_GRID: &[Field] = &[
     MAX_FACTOR,
     THREADS,
 ];
+pub const SOLVE_STATIC_IGA: &[Field] = &[
+    STEP,
+    reference("body", "Body", C::Body).help("The body to solve; the only one when empty."),
+    above_zero("spacing", "Knot spacing", D::Length)
+        .help("The spacing of the spline knots inside each volume. Smaller spacings resolve more and cost more.")
+        .hint("automatic"),
+    choice("resolve", "Grading", &[("uniform", "Uniform"), ("steps", "At loaded steps")])
+        .help("At loaded steps: the knots close up towards the inner corner under a loaded step.")
+        .def("\"uniform\""),
+    above_zero("tolerance", "Chordal tolerance", D::Length)
+        .help("How far the triangles the result is drawn on may lie from the body's curved faces.")
+        .hint("automatic"),
+    points("at", "Points", D::Length, fieldcraft_fcm_step::MAX_AT).help("Points of the body at which the reply gives the displacement and the stress."),
+];
 pub const SOLVE_NONLINEAR: &[Field] = &[
     STEP,
     MAX_DOFS,

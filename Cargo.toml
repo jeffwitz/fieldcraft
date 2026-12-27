@@ -22,6 +22,7 @@ fieldcraft-fem = { path = "crates/fem" }
 fieldcraft-solver = { path = "crates/solver" }
 fieldcraft-fcm = { path = "crates/fcm" }
 fieldcraft-fcm-step = { path = "crates/fcm-step" }
+fieldcraft-iga-step = { path = "crates/iga-step" }
 fieldcraft-fv = { path = "crates/fv" }
 fieldcraft-explicit = { path = "crates/explicit" }
 fieldcraft-lbm = { path = "crates/lbm" }

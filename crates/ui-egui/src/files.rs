@@ -239,6 +239,7 @@ pub fn is_long(command: &str) -> bool {
             "solve.run"
                 | "solve.static"
                 | "solve.static.grid"
+                | "solve.static.iga"
                 | "solve.nonlinear"
                 | "solve.heat"
                 | "solve.frequency"

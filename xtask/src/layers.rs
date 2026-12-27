@@ -60,6 +60,7 @@ pub const TABLE: &[(&str, Class)] = &[
     // L3: a solver's step taken from the model (`fcm-step`, the grid solve SolidCraft links); coupling
     // between solvers (`fsi`, later).
     ("fcm-step", Class::Layer(3)),
+    ("iga-step", Class::Layer(4)),
     // L4 and up: the document, files, commands, UI.
     ("doc", Class::Layer(4)),
     ("io", Class::Layer(5)),

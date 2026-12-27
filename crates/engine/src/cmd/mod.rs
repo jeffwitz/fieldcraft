@@ -72,6 +72,7 @@ pub(crate) mod solve;
 mod spacemouse;
 pub mod spacemouse_driver;
 mod static_grid;
+mod static_iga;
 pub(crate) mod stitch;
 mod supports;
 mod symmetry;
@@ -312,6 +313,7 @@ pub static ALL: &[CommandSpec] = &[
     solve::RUN,
     solve::STATIC,
     static_grid::STATIC_GRID,
+    static_iga::STATIC_IGA,
     solve::NONLINEAR,
     solve::FREQUENCY,
     solve::HARMONIC,

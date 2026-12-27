@@ -1,0 +1,222 @@
+//! The isogeometric step: one body of a design, solved on the spline volumes its own history
+//! makes, with no mesh. It reads the model as the grid step does (`fieldcraft_fcm_step`): the
+//! same sets of whole faces, material, supports and loads, and the same sampled surface.
+//!
+//! Every number in and out is SI. The volumes and their solver work in mm, N and MPa.
+
+use std::collections::BTreeMap;
+
+use column_elasticity::host::{Cap, Conditions, Exposed, Field, Volumes};
+use fieldcraft_fcm::{Load, Material, Support};
+use fieldcraft_fcm_step::sampled::{self, Read, Sampled};
+use fieldcraft_fcm_step::{Error, Part, Peak, Result};
+use fieldcraft_model::short;
+
+const MM: f64 = 1e-3;
+const MPA: f64 = 1e6;
+/// The spacing of the spline knots when none is given, as a part of the body's diagonal.
+pub const RELATIVE_SPACING: f64 = 1.0 / 24.0;
+/// The degree of the displacement splines.
+pub const DEGREE: usize = 3;
+/// A host face and the caps found on it agree in area within this part of it: the host's is
+/// that of its facets.
+const SAME_AREA: f64 = 5e-3;
+
+pub struct Problem<'a> {
+    pub part: &'a Part,
+    pub material: &'a Material,
+    /// The design's history, as `timeline.export_script` gives it.
+    pub history: &'a str,
+    pub supports: &'a [Support],
+    pub loads: &'a [Load],
+    pub spacing: f64,
+    /// Grades the knots at a loaded step.
+    pub resolve: bool,
+    /// The chordal tolerance of the part's surface.
+    pub tolerance: f64,
+    pub at: &'a [[f64; 3]],
+}
+
+pub struct Solved {
+    pub volumes: usize,
+    pub unknowns: usize,
+    pub strain_energy: f64,
+    pub volume: f64,
+    pub applied_total: [f64; 3],
+    pub reaction_total: [f64; 3],
+    /// The reaction of every supported face, by tag.
+    pub reactions: Vec<(u32, [f64; 3])>,
+    pub sampled: Sampled<Read>,
+    pub point_faces: Vec<Option<u32>>,
+    pub points: Vec<Read>,
+    pub max_von_mises: Option<Peak>,
+    pub max_displacement: Option<Peak>,
+}
+
+fn refused(m: impl Into<String>) -> Error {
+    Error::Refused(m.into())
+}
+
+/// The face's height and the sign of its outward normal along z, refused unless horizontal.
+fn level(part: &Part, face: u32) -> Result<(f64, f64)> {
+    let name = part.face_name(face);
+    let sign = match part.plane_normal(face) {
+        Some([x, y, z]) if x.abs() < 1e-9 && y.abs() < 1e-9 => z.signum(),
+        _ => {
+            return Err(refused(format!(
+                "face `{}` is not a plane normal to Z: supports and loads act on horizontal faces of the volumes for now (solve.static.grid takes any face)",
+                short(&name)
+            )));
+        }
+    };
+    let surface = part.surface();
+    let z = surface
+        .triangles()
+        .iter()
+        .zip(surface.tri_face())
+        .find(|(_, tag)| **tag == face)
+        .and_then(|(t, _)| surface.points().get(t[0] as usize))
+        .map(|p| p[2])
+        .ok_or_else(|| Error::Params(format!("the surface has no face `{}`", short(&name))))?;
+    Ok((z, sign))
+}
+
+fn holds(part: &Part, face: u32, x: [f64; 2]) -> bool {
+    let surface = part.surface();
+    surface.triangles().iter().zip(surface.tri_face()).filter(|(_, tag)| **tag == face).any(|(t, _)| {
+        let p = t.map(|i| surface.points().get(i as usize).copied().unwrap_or([f64::NAN; 3]));
+        let side = |a: [f64; 3], b: [f64; 3]| (b[0] - a[0]) * (x[1] - a[1]) - (b[1] - a[1]) * (x[0] - a[0]);
+        let s = [side(p[0], p[1]), side(p[1], p[2]), side(p[2], p[0])];
+        s.iter().all(|v| *v >= 0.0) || s.iter().all(|v| *v <= 0.0)
+    })
+}
+
+/// The caps of the volumes that lie on host face `face`.
+fn caps(part: &Part, exposed: &[Exposed], face: u32) -> Result<(Vec<Cap>, f64)> {
+    let (z, sign) = level(part, face)?;
+    let found: Vec<Cap> = exposed
+        .iter()
+        .filter(|e| e.cap.1 == (sign > 0.0) && (e.point[2] * MM - z).abs() < 1e-9 && holds(part, face, [e.point[0] * MM, e.point[1] * MM]))
+        .map(|e| e.cap)
+        .collect();
+    if found.is_empty() {
+        return Err(refused(format!("face `{}` has no cap of the volumes on it", short(&part.face_name(face)))));
+    }
+    Ok((found, sign))
+}
+
+/// Solves one body.
+pub fn solve(problem: &Problem) -> Result<Solved> {
+    let Problem { part, material, .. } = *problem;
+    let volumes = Volumes::build(problem.history).map_err(|e| {
+        refused(format!("the spline volumes of body `{}` (solve.static.grid solves it without them): {}", short(part.name()), e.trim()))
+    })?;
+    let exposed = volumes.caps().map_err(refused)?;
+    let mut conditions = Conditions::default();
+    let mut owner: BTreeMap<Cap, u32> = BTreeMap::new();
+    for support in problem.supports {
+        if support.fixed != [true; 3] || support.value != [0.0; 3] {
+            return Err(refused(format!(
+                "the support of face `{}` holds some components only, or moves them: faces are clamped whole for now",
+                short(&part.face_name(support.face))
+            )));
+        }
+        for cap in caps(part, &exposed, support.face)?.0 {
+            owner.insert(cap, support.face);
+            conditions.clamped.insert(cap);
+        }
+    }
+    for load in problem.loads {
+        let (face, traction) = match *load {
+            Load::Pressure { face, pressure } => (face, [0.0, 0.0, -pressure * level(part, face)?.1]),
+            Load::Traction { face, traction } => (face, traction),
+            Load::Force { face, force } => {
+                let area = part.area(face).0;
+                (face, force.map(|c| c / area))
+            }
+            Load::Gravity { .. } => return Err(refused("gravity on the spline volumes")),
+        };
+        for cap in caps(part, &exposed, face)?.0 {
+            let sum = conditions.traction.entry(cap).or_insert([0.0; 3]);
+            for (s, t) in sum.iter_mut().zip(traction) {
+                *s += t / MPA;
+            }
+        }
+    }
+    let field = volumes
+        .solve(problem.spacing / MM, material.young / MPA, material.poisson, &conditions, problem.resolve)
+        .map_err(|e| Error::Params(format!("the solve on the spline volumes: {e}")))?;
+    // What was loaded is what the host's faces are: their facets' area, to its chords.
+    let applied = field.applied();
+    let mut expected = [0.0; 3];
+    let mut size = 0.0;
+    for load in problem.loads {
+        let term = match *load {
+            Load::Pressure { face, pressure } => part.area(face).1.map(|c| -pressure * c),
+            Load::Traction { face, traction } => traction.map(|c| c * part.area(face).0),
+            Load::Force { force, .. } => force,
+            Load::Gravity { .. } => [0.0; 3],
+        };
+        size += term.iter().map(|c| c * c).sum::<f64>().sqrt();
+        for (e, t) in expected.iter_mut().zip(term) {
+            *e += t;
+        }
+    }
+    if applied.iter().zip(expected).any(|(a, e)| (a - e).abs() > SAME_AREA * size) {
+        return Err(Error::Params(format!("the volumes carry {applied:?} N where the faces of the body carry {expected:?} N: the caps are not those faces")));
+    }
+
+    let reach = (4.0 * problem.tolerance / MM).max(1e-6);
+    let read = |x: [f64; 3]| -> Read {
+        field.at(x.map(|c| c / MM), reach).map(|(u, s)| (u.map(|c| c * MM), s.map(|c| c * MPA)))
+    };
+    let spacing = problem.spacing / DEGREE as f64;
+    let surface = part.surface();
+    let sampled = sampled::refine(surface.points(), surface.triangles(), surface.tri_face(), |x, _| match read(x) {
+        Some(v) => (spacing, Some(v)),
+        None => (f64::INFINITY, None),
+    })?;
+    let point_faces = sampled.point_faces();
+    let (max_von_mises, max_displacement) = peaks(&sampled, &point_faces);
+    let mut reactions: BTreeMap<u32, [f64; 3]> = BTreeMap::new();
+    for (cap, force) in field.reactions() {
+        let sum = reactions.entry(owner.get(cap).copied().unwrap_or(u32::MAX)).or_insert([0.0; 3]);
+        for (s, f) in sum.iter_mut().zip(force) {
+            *s += f;
+        }
+    }
+    let reaction_total = reactions.values().fold([0.0; 3], |a, b| [a[0] + b[0], a[1] + b[1], a[2] + b[2]]);
+    Ok(Solved {
+        volumes: volumes.count(),
+        unknowns: field.unknowns(),
+        strain_energy: energy(&field),
+        volume: field.volume() * MM * MM * MM,
+        applied_total: applied,
+        reaction_total,
+        reactions: reactions.into_iter().collect(),
+        points: problem.at.iter().map(|x| read(*x)).collect(),
+        sampled,
+        point_faces,
+        max_von_mises,
+        max_displacement,
+    })
+}
+
+/// N mm in J.
+fn energy(field: &Field) -> f64 {
+    field.strain_energy() * MM
+}
+
+fn peaks(sampled: &Sampled<Read>, faces: &[Option<u32>]) -> (Option<Peak>, Option<Peak>) {
+    let (mut stress, mut travel) = (None::<Peak>, None::<Peak>);
+    for ((at, face), read) in sampled.points.iter().zip(faces).zip(&sampled.values) {
+        let (Some(face), Some((u, s))) = (*face, *read) else { continue };
+        let value = [fieldcraft_fem::von_mises(&s), u.iter().map(|c| c * c).sum::<f64>().sqrt()];
+        for (slot, value) in [&mut stress, &mut travel].into_iter().zip(value) {
+            if slot.as_ref().is_none_or(|p| value > p.value) {
+                *slot = Some(Peak { value, at: *at, body: 0, face });
+            }
+        }
+    }
+    (stress, travel)
+}

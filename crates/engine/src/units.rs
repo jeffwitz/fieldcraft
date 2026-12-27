@@ -602,6 +602,7 @@ pub const REPLIES: &[(&str, &[(&str, Dim)])] = &[
     ),
     ("solve.static", STATIC),
     ("solve.static.grid", STATIC_GRID),
+    ("solve.static.iga", STATIC_IGA),
     ("solve.nonlinear", NONLINEAR),
     (
         "solve.heat",
@@ -1024,6 +1025,25 @@ const STATIC: &[(&str, Dim)] = &[
     ("/reference_points/*/displacement", Dim::Motion),
     ("/reference_points/*/reaction", Dim::Reaction),
     ("/max_temperature/value", Dim::Temperature),
+];
+
+/// The summary of a static step solved on the part's spline volumes.
+const STATIC_IGA: &[(&str, Dim)] = &[
+    ("/spacing", Dim::Length),
+    ("/tolerance", Dim::Length),
+    ("/max_displacement/value", Dim::Length),
+    ("/max_displacement/at", Dim::Length),
+    ("/max_von_mises/value", Dim::Stress),
+    ("/max_von_mises/at", Dim::Length),
+    ("/applied_total", Dim::Force),
+    ("/reaction_total", Dim::Force),
+    ("/reactions/*/force", Dim::Force),
+    ("/volume", Dim::Of(Quantity::Volume)),
+    ("/strain_energy", Dim::Of(Quantity::Energy)),
+    ("/points/*/at", Dim::Length),
+    ("/points/*/displacement", Dim::Length),
+    ("/points/*/stress", Dim::Stress),
+    ("/points/*/von_mises", Dim::Stress),
 ];
 
 /// The summary of a static step solved on a grid.

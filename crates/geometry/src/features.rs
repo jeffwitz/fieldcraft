@@ -445,6 +445,21 @@ impl History {
 }
 
 impl Design {
+    /// The design's timeline as the script that rebuilds it, one `timeline.add` a feature, as
+    /// SolidCraft's `timeline.export_script` writes it: what a solver on the part's own volumes
+    /// makes them from. An error for a design not opened from a timeline.
+    pub fn history_script(&self) -> Result<String> {
+        let history = self.history.as_deref().ok_or_else(|| crate::Error::Invalid("the design has no feature timeline".into()))?;
+        let commands: Vec<serde_json::Value> = history
+            .doc
+            .features
+            .iter()
+            .map(|feature| serde_json::json!({"command": "timeline.add", "params": {"feature": feature}}))
+            .collect();
+        let steps = commands.len();
+        Ok(serde_json::json!({"omitted": [], "path": null, "script": {"commands": commands}, "steps": steps}).to_string())
+    }
+
     /// The features that built each body of the design as opened (`body`: only that one), in
     /// timeline order. Partition cells are described by the body they were cut from. An error
     /// for a design not opened from a timeline (shapes built in code) or a body it lacks.

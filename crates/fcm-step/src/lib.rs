@@ -252,7 +252,13 @@ impl Part {
         self.faces.get(tag as usize).map(|f| f.name.clone()).unwrap_or_else(|| format!("face {tag}"))
     }
 
-    fn area(&self, face: u32) -> (f64, [f64; 3]) {
+    /// The outward normal of a plane face.
+    pub fn plane_normal(&self, face: u32) -> Option<[f64; 3]> {
+        self.faces.get(face as usize)?.plane_normal
+    }
+
+    /// A face's area, and the sum of its triangles' area vectors.
+    pub fn area(&self, face: u32) -> (f64, [f64; 3]) {
         self.areas.get(&face).copied().unwrap_or((0.0, [0.0; 3]))
     }
 
@@ -355,7 +361,7 @@ type Held<'a> = [Option<(f64, &'a str)>; 3];
 /// The step's boundary conditions as supports of faces, one per face, for each part in order.
 /// One body is to be held by some; of several, a body that only bonds hold has none, and the
 /// solver refuses a body that nothing holds.
-fn supports(model: &Model, parts: &[&Part], step: &Step, warnings: &mut Vec<String>) -> Result<Vec<Vec<Support>>> {
+pub fn supports(model: &Model, parts: &[&Part], step: &Step, warnings: &mut Vec<String>) -> Result<Vec<Vec<Support>>> {
     let mut held: BTreeMap<(usize, u32), Held> = BTreeMap::new();
     for name in &step.boundary_conditions {
         let what = format!("boundary condition `{}`", short(name));
@@ -459,7 +465,7 @@ fn face_areas(surface: &BoundarySurface) -> BTreeMap<u32, (f64, [f64; 3])> {
 
 /// The step's loads as the solver's, for each body in order: one per loaded face, and one for
 /// gravity; a gravity on a set of bodies none of which is solved is said in `warnings`.
-fn loads(model: &Model, bodies: &[Body], step: &Step, warnings: &mut Vec<String>) -> Result<Vec<Vec<GridLoad>>> {
+pub fn loads(model: &Model, bodies: &[Body], step: &Step, warnings: &mut Vec<String>) -> Result<Vec<Vec<GridLoad>>> {
     let parts: Vec<&Part> = bodies.iter().map(|body| body.part).collect();
     let parts = parts.as_slice();
     let mut out: Vec<Vec<GridLoad>> = parts.iter().map(|_| Vec::new()).collect();
