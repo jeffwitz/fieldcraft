@@ -1166,6 +1166,7 @@ pub const ACTIVITY: CommandSpec = CommandSpec {
 fn step_create(s: &mut Session, p: &Value) -> Result<Value> {
     let n = name(p)?;
     let mut step = Step::new(n, req(p, "procedure")?);
+    step.method = opt(p, "method")?.unwrap_or_default();
     if let Some(o) = opt(p, "output")? {
         step.output = o;
     }
@@ -1180,6 +1181,9 @@ fn step_edit(s: &mut Session, p: &Value) -> Result<Value> {
     let mut step = s.model.step(n).cloned().ok_or_else(|| EngineError::Params(format!("no step `{n}`")))?;
     if let Some(procedure) = opt(p, "procedure")? {
         step.set_procedure(procedure);
+    }
+    if let Some(method) = opt(p, "method")? {
+        step.method = method;
     }
     if let Some(o) = opt(p, "output")? {
         step.output = o;

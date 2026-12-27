@@ -548,7 +548,13 @@ impl Quantities for FluidFv {
 
 impl Quantities for Step {
     fn quantities(&mut self, f: &mut dyn FnMut(Q, &mut f64)) {
-        let Step { name: _, procedure, output: _, boundary_conditions: _, loads: _ } = self;
+        let Step { name: _, procedure, method, output: _, boundary_conditions: _, loads: _ } = self;
+        match method {
+            crate::steps::StaticMethod::Grid { cell_size: Some(length), .. } | crate::steps::StaticMethod::Iga { spacing: Some(length), .. } => {
+                f(Q::Length, length)
+            }
+            _ => {}
+        }
         match procedure {
             Procedure::Static {} | Procedure::CoupledTemperatureDisplacement {} | Procedure::Magnetostatic {} => {}
             Procedure::Frequency { modes: _, min_hz, max_hz } | Procedure::Cavity { modes: _, min_hz, max_hz, order: _ } => {

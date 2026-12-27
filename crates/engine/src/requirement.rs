@@ -492,7 +492,17 @@ impl Session {
 
     /// Whether `spec` can run now: `Err` names every requirement it misses.
     pub fn availability(&self, spec: &CommandSpec) -> std::result::Result<(), Unavailable> {
-        let missing: Vec<Missing> = spec.requires.iter().filter(|r| !r.met(self)).map(|&r| Missing(r)).collect();
+        let mut missing: Vec<Missing> = spec.requires.iter().filter(|r| !r.met(self)).map(|&r| Missing(r)).collect();
+        if spec.id == "solve.run" && self.model.steps().iter().any(|st| !st.method.is_mesh()) {
+            if self.model.steps().iter().all(|st| !st.method.is_mesh() || st.procedure.fluid_domain().is_some()) {
+                missing.retain(|r| !matches!(r.0, Requirement::Analysable | Requirement::ElementSection | Requirement::ElementMaterial));
+            }
+            for requirement in [Requirement::Design, Requirement::Material, Requirement::Section] {
+                if !requirement.met(self) {
+                    missing.push(Missing(requirement));
+                }
+            }
+        }
         if missing.is_empty() {
             return Ok(());
         }

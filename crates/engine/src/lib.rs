@@ -1018,6 +1018,18 @@ impl Session {
                 *solved = revision;
             }
         }
+        // A sampled IGA surface belongs to one history and one load definition.
+        // Never allow an obsolete surface to be probed or exported over an edit.
+        self.results.retain(|step, (solved, result)| {
+            if *solved == revision || !result.grid().is_some_and(|g| g.iga) {
+                return true;
+            }
+            if self.results_view.as_ref().is_some_and(|view| view.step == *step) {
+                self.results_view = None;
+            }
+            self.result_inputs.remove(step);
+            false
+        });
         for s in self.model.steps() {
             if let fieldcraft_model::Procedure::NonlinearStatic(ns) = &s.procedure
                 && let Some(pred) = ns.continues_from.as_deref()

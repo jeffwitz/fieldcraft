@@ -293,14 +293,30 @@ fn warnings_with(warnings: &[String], ranges: &[fieldcraft_model::TableRange], d
 
 fn run_all(s: &mut Session, _: &Value) -> Result<Value> {
     use fieldcraft_model::Procedure;
+    use fieldcraft_model::steps::StaticMethod;
     type Solve = fn(&mut Session, &Value) -> Result<Value>;
     // Each solve with the command whose summary it gives (its units).
-    let steps: Vec<(String, &'static str, Solve, &'static str)> = s
+    let steps: Vec<(String, &'static str, Solve, &'static str, Value)> = s
         .model
         .steps()
         .iter()
         .map(|st| {
+            let mut params = json!({"step":st.name});
             let (solve, id): (Solve, &str) = match st.procedure {
+                Procedure::Static {} if matches!(st.method, StaticMethod::Iga { .. } | StaticMethod::Grid { .. }) => {
+                    if let Value::Object(settings) = json!(st.method) {
+                        for (key, value) in settings {
+                            if key != "type" {
+                                params[key] = value;
+                            }
+                        }
+                    }
+                    if matches!(st.method, StaticMethod::Iga { .. }) {
+                        (super::static_iga::STATIC_IGA.run, "solve.static.iga")
+                    } else {
+                        (super::static_grid::STATIC_GRID.run, "solve.static.grid")
+                    }
+                }
                 Procedure::Static {} | Procedure::CoupledTemperatureDisplacement {} => (run_static, "solve.static"),
                 Procedure::HeatTransfer { .. } => (run_heat, "solve.heat"),
                 Procedure::Frequency { .. } => (run_frequency, "solve.frequency"),
@@ -314,7 +330,7 @@ fn run_all(s: &mut Session, _: &Value) -> Result<Value> {
                 Procedure::Magnetostatic {} => (run_magnetostatic, "solve.magnetostatic"),
                 Procedure::Driven { .. } => (run_driven, "solve.driven"),
             };
-            (st.name.clone(), st.procedure.name(), solve, id)
+            (st.name.clone(), st.procedure.name(), solve, id, params)
         })
         .collect();
     if steps.is_empty() {
@@ -322,10 +338,9 @@ fn run_all(s: &mut Session, _: &Value) -> Result<Value> {
     }
     let mut done = Vec::new();
     let count = steps.len();
-    for (index, (name, procedure, solve, id)) in steps.into_iter().enumerate() {
+    for (index, (name, procedure, solve, id, params)) in steps.into_iter().enumerate() {
         fieldcraft_model::progress::step(&name, index + 1, count);
         fieldcraft_model::progress::check()?;
-        let params = json!({"step": name});
         let progress = fieldcraft_model::progress::current();
         let before = progress.as_ref().map_or(0, |p| p.observations());
         let outcome = solve(s, &params);
@@ -2027,7 +2042,8 @@ fn probe_grid(grid: &crate::results::GridResult, step: &str, p: &Value) -> Resul
     let r = &grid.result;
     if p.get("set").is_some() || p.get("elements").is_some() {
         return Err(EngineError::Params(format!(
-            "step `{step}` was solved on a grid, with no mesh: probe its result `at` points, or at the `nodes` its replies name"
+            "step `{step}` was solved {}, with no mesh: probe its result `at` points, or at the `nodes` its replies name",
+            grid.origin()
         )));
     }
     let point = |i: usize| grid.display.nodes.get(i).map_or((0, [f64::NAN; 3]), |n| (n.label, [n.p.x, n.p.y, n.p.z]));
@@ -2036,7 +2052,7 @@ fn probe_grid(grid: &crate::results::GridResult, step: &str, p: &Value) -> Resul
             .into_iter()
             .map(|label| {
                 let i = grid.index(label).ok_or_else(|| {
-                    EngineError::Params(format!("step `{step}` was solved on a grid: {label} is no point its result is sampled at"))
+                    EngineError::Params(format!("step `{step}` was solved {}: {label} is no point its result is sampled at", grid.origin()))
                 })?;
                 Ok((label, point(i).1, None))
             })

@@ -2071,16 +2071,46 @@ const STEP_BCS: Field =
     references("boundary_conditions", "Boundary conditions", C::BoundaryCondition).help("The boundary conditions active in the step.");
 const STEP_LOADS: Field = references("loads", "Loads", C::Load).help("The loads active in the step.");
 
+const STEP_METHOD: Field = variants(
+    "method",
+    "Static solver",
+    &[
+        variant("mesh", "FEM · mesh", &[]),
+        variant(
+            "grid",
+            "Grid",
+            &[
+                above_zero("cell_size", "Cell size", D::Length).hint("automatic").help("The grid cell size."),
+                int("degree", "Degree", 1, GRID_DEGREES).def("3").help("The polynomial degree of the grid basis."),
+            ],
+        ),
+        variant(
+            "iga",
+            "IGA · spline volumes",
+            &[
+                above_zero("spacing", "Knot spacing", D::Length).hint("automatic").help("Spacing inside each volume."),
+                choice("resolve", "Grading", &[("uniform", "Uniform"), ("steps", "At loaded steps")])
+                    .def("\"uniform\"")
+                    .help("Add knots towards loaded shoulders."),
+            ],
+        ),
+    ],
+)
+.help("Grid and IGA use the open design for linear static steps. FEM uses a mesh.")
+.hint("FEM");
+
 pub const STEP_CREATE: &[Field] = &[
     NAME,
     PROCEDURE.req().def(r#"{"type": "static"}"#),
+    STEP_METHOD.def(r#"{"type":"mesh"}"#),
     OUTPUT,
     STEP_BCS,
     STEP_LOADS,
     reference("before", "Insert before", C::Step).help("The step the new one goes before; last when empty.").hint("last").existing(),
 ];
 
-pub const STEP_EDIT: &[Field] = &[reference("name", "Step", C::Step).help("The step to change.").req(), PROCEDURE, OUTPUT, STEP_BCS, STEP_LOADS];
+pub const STEP_EDIT: &[Field] =
+    &[reference("name", "Step", C::Step).help("The step to change.").req(), PROCEDURE, STEP_METHOD, OUTPUT, STEP_BCS, STEP_LOADS];
 
 pub const STEP_ACTIVATE: &[Field] = &[
     reference("step", "Step", C::Step).help("The step to change.").req(),
@@ -4131,7 +4161,8 @@ pub const SOLVE_STATIC_IGA: &[Field] = &[
     above_zero("tolerance", "Chordal tolerance", D::Length)
         .help("How far the triangles the result is drawn on may lie from the body's curved faces.")
         .hint("automatic"),
-    points("at", "Points", D::Length, fieldcraft_fcm_step::MAX_AT).help("Points of the body at which the reply gives the displacement and the stress."),
+    points("at", "Points", D::Length, fieldcraft_fcm_step::MAX_AT)
+        .help("Points of the body at which the reply gives the displacement and the stress."),
 ];
 pub const SOLVE_NONLINEAR: &[Field] = &[
     STEP,

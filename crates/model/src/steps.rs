@@ -1919,12 +1919,71 @@ impl OutputVariable {
     }
 }
 
+/// Spatial method for a linear static analysis. Lengths are stored in SI.
+/// The default is omitted to preserve the hashes of existing FEM steps.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum StaticMethod {
+    #[default]
+    Mesh,
+    Grid {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cell_size: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        degree: Option<usize>,
+    },
+    Iga {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        spacing: Option<f64>,
+        #[serde(default)]
+        resolve: Grading,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Grading {
+    #[default]
+    Uniform,
+    Steps,
+}
+
+impl StaticMethod {
+    pub fn is_mesh(&self) -> bool {
+        matches!(self, Self::Mesh)
+    }
+    fn check(&self, procedure: &Procedure) -> Result<()> {
+        if self.is_mesh() {
+            return Ok(());
+        }
+        if !matches!(procedure, Procedure::Static {}) {
+            return Err(Error::Invalid("grid and IGA require a linear static step".into()));
+        }
+        let length = match self {
+            Self::Mesh => None,
+            Self::Grid { cell_size, degree } => {
+                if degree == &Some(0) {
+                    return Err(Error::Invalid("expected a positive grid degree".into()));
+                }
+                *cell_size
+            }
+            Self::Iga { spacing, .. } => *spacing,
+        };
+        if length.is_some_and(|x| !x.is_finite() || x <= 0.) {
+            return Err(Error::Invalid("expected a positive finite spacing".into()));
+        }
+        Ok(())
+    }
+}
+
 /// An analysis step.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Step {
     pub name: String,
     pub procedure: Procedure,
+    #[serde(default, skip_serializing_if = "StaticMethod::is_mesh")]
+    pub method: StaticMethod,
     pub output: BTreeSet<OutputVariable>,
     /// Boundary conditions active in this step.
     #[serde(default)]
@@ -1937,7 +1996,14 @@ pub struct Step {
 impl Step {
     /// A step with the procedure's default output and nothing active.
     pub fn new(name: impl Into<String>, procedure: Procedure) -> Step {
-        Step { name: name.into(), output: procedure.default_output(), procedure, boundary_conditions: BTreeSet::new(), loads: BTreeSet::new() }
+        Step {
+            name: name.into(),
+            method: StaticMethod::Mesh,
+            output: procedure.default_output(),
+            procedure,
+            boundary_conditions: BTreeSet::new(),
+            loads: BTreeSet::new(),
+        }
     }
 
     /// Change the procedure. Moving between a structural and a fluid procedure starts from the
@@ -1950,6 +2016,9 @@ impl Step {
                 self.boundary_conditions.clear();
                 self.loads.clear();
             }
+        }
+        if !matches!(procedure, Procedure::Static {}) {
+            self.method = StaticMethod::Mesh;
         }
         self.procedure = procedure;
     }
@@ -2184,6 +2253,7 @@ impl Model {
     }
 
     fn check_step(&self, step: &Step, at: usize) -> Result<()> {
+        step.method.check(&step.procedure).map_err(|e| context("step", &step.name, e))?;
         step.procedure.validate().map_err(|e| context("step", &step.name, e))?;
         for set in step.procedure.sets() {
             require(&self.sets, "set", set).map_err(|e| context("step", &step.name, e))?;
