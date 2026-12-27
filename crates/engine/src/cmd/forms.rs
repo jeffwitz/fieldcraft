@@ -2096,7 +2096,7 @@ const STEP_METHOD: Field = variants(
         ),
     ],
 )
-.help("Grid and IGA use the open design for linear static steps. FEM uses a mesh.")
+.help("Grid uses the design. IGA builds spline volumes from SolidCraft construction history. FEM uses a mesh.")
 .hint("FEM");
 
 pub const STEP_CREATE: &[Field] = &[

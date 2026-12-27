@@ -10,11 +10,29 @@ Use the usual FieldCraft prerequisites. The helper fetches the pinned solver
 as a sibling of the checkout and refuses a different existing revision.
 
 ```sh
-git clone --branch review/iga-boundaries --single-branch https://github.com/jeffwitz/fieldcraft.git
+git clone --branch review/iga-source --single-branch https://github.com/jeffwitz/fieldcraft.git
 cd fieldcraft
 ./scripts/build-iga.sh --release
 ./target/release/fieldcraft
 ```
+
+## Which geometry enables IGA?
+
+A standalone B-rep supplies selectable CAD faces for the FEM and grid
+workflows. It supplies no trivariate parameterization. Opening STEP or
+IGES wraps the imported boundary in a timeline. An Import operation
+still supplies no construction recipe, including inside a saved project.
+
+The editor omits the IGA choice and explains why. The Mesh and Solve
+commands, step creation and step edits enforce the same source restriction.
+Replacing the source of a stored IGA step blocks Solve until the user
+restores a constructive source or explicitly selects another method.
+No automatic change of solver or loss of face sets.
+
+One rebuilt SolidCraft body with active sketch, box, cylinder and
+extrusion operations can be a candidate. This quick source check
+precedes volume construction. The solve still has to build and verify
+the trivariate body against its B-rep and resolve the selected faces.
 
 ## From the window
 

@@ -373,3 +373,46 @@ fn iga_mesh_keeps_geometry_face_sets_and_active_conditions_across_solves() {
     assert_eq!(check["ready"], false);
     assert!(check["diagnostics"].to_string().contains("Uniform"));
 }
+
+#[test]
+fn iga_source_tracks_construction_not_the_same_boundary_or_an_import_timeline() {
+    let (dir, mut native) = block(MM);
+    let path = dir.path().join("exchange.step");
+    let project = dir.path().join("embedded.fc");
+    let create = json!({"name":"Static","procedure":{"type":"static"},"method":{"type":"iga"}});
+    native.execute("model.step.create", &create).unwrap();
+    native.execute("geometry.export.step", &json!({"path":path})).unwrap();
+    let mut imported = Session::default();
+    imported.execute("geometry.open", &json!({"path":path})).unwrap();
+    assert!(imported.design.as_ref().unwrap().history_script().is_ok());
+    assert!(imported.iga_source_issue().unwrap().contains("B-rep"));
+    let before = imported.journal.len();
+    let error = imported.execute("model.step.create", &create).unwrap_err();
+    assert!(error.to_string().contains("B-rep"), "{error}");
+    assert_eq!(before, imported.journal.len());
+    assert!(imported.model.steps().is_empty());
+    imported.execute("model.step.create", &json!({"name":"Static","procedure":{"type":"static"}})).unwrap();
+    let change = |method: &str| json!({"name":"Static","method":{"type":method}});
+    imported.execute("model.step.edit", &change("grid")).unwrap();
+    let saved = json!(imported.model.steps());
+    for (id, p) in [("model.step.edit", change("iga")), ("mesh.iga", json!({"step":"Static"})), ("solve.static.iga", json!({"step":"Static"}))] {
+        let n = imported.journal.len();
+        let err = imported.execute(id, &p).unwrap_err();
+        assert!(err.to_string().contains("B-rep"), "{err}");
+        assert_eq!(n, imported.journal.len());
+        assert_eq!(saved, json!(imported.model.steps()));
+    }
+    imported.execute("model.step.edit", &change("mesh")).unwrap();
+    imported.execute("file.save_as", &json!({"path":project,"geometry":"embed"})).unwrap();
+    let mut reopened = Session::default();
+    reopened.execute("file.open", &json!({"path":project})).unwrap();
+    assert!(reopened.iga_source_issue().unwrap().contains("B-rep"));
+
+    // Even an existing IGA step cannot run once the source has been replaced.
+    native.design = reopened.design.clone();
+    let check = native.execute("model.check", &json!({})).unwrap();
+    assert_eq!(check["ready"], false);
+    assert!(check["diagnostics"].to_string().contains("B-rep"));
+    assert!(native.execute("solve.run", &json!({})).unwrap_err().to_string().contains("B-rep"));
+    native.execute("model.step.edit", &change("mesh")).unwrap();
+}

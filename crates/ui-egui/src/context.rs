@@ -678,6 +678,7 @@ fn form(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Rect, anchor:
                         }
                     });
                     let cx = crate::form::Context {
+                        iga_issue: session.iga_source_issue(),
                         units: &units,
                         names: &|c| {
                             let mut names = session.names(c);

@@ -29,6 +29,8 @@ pub const FIELD_CHOICES: &str = "fc_form_field_choices";
 
 /// What the form reads beside the parameters.
 pub struct Context<'a> {
+    /// Why the current geometry cannot offer IGA in the static solver selector.
+    pub iga_issue: Option<&'static str>,
     /// The display system: the numbers' units.
     pub units: &'a DisplaySystem,
     /// The names of a collection's items.
@@ -1620,6 +1622,10 @@ impl Form<'_> {
         if !help.is_empty() {
             heading.backing_on_hover_text(help);
         }
+        let iga_unavailable = f.key == "method" && f.kind.variant("iga").is_some() && self.cx.iga_issue.is_some();
+        if iga_unavailable && let Some(reason) = self.cx.iga_issue {
+            ui.add(egui::Label::new(format!("IGA unavailable. {reason}")).wrap());
+        }
         if !f.hint.is_empty() && !present {
             fields::note(ui, &Style { label_width: INDENT, ..self.style }, f.hint, self.style.dim);
         }
@@ -1656,12 +1662,19 @@ impl Form<'_> {
                     let current = child.get(tag).and_then(Value::as_str).map(str::to_string);
                     let row = Field { label: "Type", required: true, ..*f };
                     let tag_path = join(path, tag);
-                    if let Some(t) = self.variant_choice(ui, &row, variants, current.as_deref(), &tag_path) {
+                    let available;
+                    let choices = if iga_unavailable {
+                        available = variants.iter().filter(|v| v.tag != "iga").copied().collect::<Vec<_>>();
+                        available.as_slice()
+                    } else {
+                        variants
+                    };
+                    if let Some(t) = self.variant_choice(ui, &row, choices, current.as_deref(), &tag_path) {
                         *child = schema::switch_variant(f, &[], child, &t);
                         self.touch(&tag_path);
                     }
                     self.problem_note(ui, &tag_path);
-                    if let Some(v) = child.get(tag).and_then(Value::as_str).and_then(|t| f.kind.variant(t)) {
+                    if let Some(v) = child.get(tag).and_then(Value::as_str).and_then(|t| choices.iter().find(|v| v.tag == t)) {
                         self.fields(ui, v.fields, v.fields, child, path, depth + 1);
                     }
                 }
@@ -1990,6 +2003,7 @@ pub(crate) mod tests {
                         browse_path: None,
                         allow_create: true,
                         hidden: &[],
+                        iga_issue: None,
                         chosen: &[],
                     };
                     ui.vertical(|ui| {
@@ -2277,6 +2291,7 @@ pub(crate) mod tests {
                         browse_path: None,
                         allow_create: true,
                         hidden: &[],
+                        iga_issue: None,
                         chosen: &[],
                     };
                     ui.vertical(|ui| {
@@ -2379,6 +2394,7 @@ pub(crate) mod tests {
                         browse_path: None,
                         allow_create: true,
                         hidden: &[],
+                        iga_issue: None,
                         chosen: &[],
                     };
                     ui.vertical(|ui| {
@@ -2492,6 +2508,7 @@ pub(crate) mod tests {
                     browse_path: None,
                     allow_create: true,
                     hidden: &[],
+                    iga_issue: None,
                     chosen: &[],
                 };
                 show(ui, &Tokens::get(false), &cx, form, &mut params);
@@ -2542,6 +2559,7 @@ pub(crate) mod tests {
                 browse_path: None,
                 allow_create: true,
                 hidden: &[],
+                iga_issue: None,
                 chosen: &[],
             };
             show(ui, &Tokens::get(false), &cx, FORM, &mut params);
@@ -2571,6 +2589,7 @@ pub(crate) mod tests {
             browse_path: None,
             allow_create: true,
             hidden: &[],
+            iga_issue: None,
             chosen: &[],
         };
         let draw = |params: &mut Map<String, Value>, events| {
@@ -2622,6 +2641,7 @@ pub(crate) mod tests {
                 browse_path: None,
                 allow_create: true,
                 hidden: &[],
+                iga_issue: None,
                 chosen: &[],
             };
             show(ui, &Tokens::get(false), &cx, form, &mut params);
@@ -2679,6 +2699,7 @@ pub(crate) mod tests {
                     browse_path: None,
                     allow_create: true,
                     hidden: &[],
+                    iga_issue: None,
                     chosen: &[],
                 };
                 ui.vertical(|ui| {
@@ -2718,6 +2739,7 @@ pub(crate) mod tests {
                 browse_path: None,
                 allow_create: true,
                 hidden: &[],
+                iga_issue: None,
                 chosen: &[],
             };
             ui.vertical(|ui| {
@@ -2837,6 +2859,7 @@ pub(crate) mod tests {
                     browse_path: None,
                     allow_create: true,
                     hidden: &[],
+                    iga_issue: None,
                     chosen: &[],
                 };
                 ui.vertical(|ui| {
@@ -3088,6 +3111,7 @@ pub(crate) mod tests {
                     browse_path: Some(true),
                     allow_create: true,
                     hidden: &[],
+                    iga_issue: None,
                     chosen: &[],
                 };
                 ui.vertical(|ui| {
@@ -3134,6 +3158,7 @@ pub(crate) mod tests {
                     browse_path: None,
                     allow_create,
                     hidden: &[],
+                    iga_issue: None,
                     chosen: &[],
                 };
                 show(ui, &Tokens::get(false), &cx, form, &mut params);
@@ -3202,6 +3227,7 @@ pub(crate) mod tests {
                     browse_path: None,
                     allow_create: true,
                     hidden: &[],
+                    iga_issue: None,
                     chosen: &[],
                 };
                 ui.vertical(|ui| {

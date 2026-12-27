@@ -1167,6 +1167,9 @@ fn step_create(s: &mut Session, p: &Value) -> Result<Value> {
     let n = name(p)?;
     let mut step = Step::new(n, req(p, "procedure")?);
     step.method = opt(p, "method")?.unwrap_or_default();
+    if matches!(step.method, fieldcraft_model::steps::StaticMethod::Iga { .. }) {
+        s.require_iga_source()?;
+    }
     if let Some(o) = opt(p, "output")? {
         step.output = o;
     }
@@ -1183,6 +1186,9 @@ fn step_edit(s: &mut Session, p: &Value) -> Result<Value> {
         step.set_procedure(procedure);
     }
     if let Some(method) = opt(p, "method")? {
+        if matches!(method, fieldcraft_model::steps::StaticMethod::Iga { .. }) {
+            s.require_iga_source()?;
+        }
         step.method = method;
     }
     if let Some(o) = opt(p, "output")? {

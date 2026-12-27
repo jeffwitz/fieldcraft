@@ -1853,7 +1853,9 @@ impl ModelApp {
         let notes = crate::reply::import_notes(&o.reply);
         let warnings = crate::message::warning_list(&o.reply);
         let mut done = o.done;
-        if o.command == "solve.run" && let Some(steps) = o.reply["steps"].as_array() {
+        if o.command == "solve.run"
+            && let Some(steps) = o.reply["steps"].as_array()
+        {
             for step in steps {
                 let info = &step["summary"];
                 if let (Some(spans), Some(dofs)) = (info["knot_spans"].as_u64(), info["unknowns"].as_u64()) {
@@ -1867,6 +1869,12 @@ impl ModelApp {
         {
             let stale = o.reply.get("stale").map(stale_note).unwrap_or_default();
             done = format!("{done}: {held}{stale}");
+        }
+        if matches!(o.command, "geometry.open" | "file.open")
+            && self.session.design.is_some()
+            && let Some(reason) = self.session.iga_source_issue()
+        {
+            done.push_str(&format!(" · IGA unavailable. {reason}"));
         }
         // A CAD file's import notes: counted here, told in the panel.
         if let Some(headline) = crate::reply::import_headline(&notes) {

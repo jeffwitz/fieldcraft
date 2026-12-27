@@ -21,7 +21,7 @@ pub const STATIC_IGA: CommandSpec = CommandSpec {
     params: r#"{"step": "Load", "body": "Bracket", "spacing": 4.0, "resolve": "uniform", "tolerance": 0.005, "at": [[0, 0, 0]]} — solves a linear static step (the only one when `step` is left out) for one body of the open design (the only one when `body` is left out) with no mesh, on the spline volumes the design's own features make: cubic in displacement, with knots `spacing` apart (a twenty-fourth of the bounding-box diagonal when left out). With `resolve` `"steps"` the knots close up towards the inner corner under a loaded step. The material, the step, its supports and its loads are the model's, as solve.static.grid reads them. Select whole horizontal or vertical planes or axial cylinders. Fixed supports, axis components, planar symmetry, frictionless planes, pressure, traction, total force and gravity are supported. Loaded-step grading requires upper caps at one elevation. `tolerance` is that of the triangles the result is drawn on. Returns the `volumes`, the `unknowns`, the largest displacement and von Mises stress with where they are, the reaction of every supported face, the applied and reaction totals, the `volume`, the strain energy and the `points` read. The result is kept as the step's: the results display draws it, and solve.probe, results.reactions and results.export.csv read it; the model file does not keep it"#,
     form: Some(super::forms::SOLVE_STATIC_IGA),
     kind: CommandKind::Model,
-    requires: &[Requirement::Design, Requirement::Material, Requirement::Section, Requirement::Step],
+    requires: &[Requirement::IgaSource, Requirement::Material, Requirement::Section, Requirement::Step],
     run,
 };
 
@@ -33,7 +33,7 @@ pub const MESH_IGA: CommandSpec = CommandSpec {
     params: r#"{"step":"Load","spacing":4.0,"resolve":"uniform"} — select cubic IGA and save its target knot spacing and grading on a static step. Omit spacing for automatic sizing. Solve builds the spans without changing the design or a FEM mesh."#,
     form: Some(super::forms::MESH_IGA),
     kind: CommandKind::Model,
-    requires: &[Requirement::Design, Requirement::Step],
+    requires: &[Requirement::IgaSource, Requirement::Step],
     run: settings,
 };
 
@@ -57,6 +57,21 @@ enum Action {
 }
 
 impl Session {
+    /// A fast source check for ribbon, step forms, stored methods and scripts.
+    pub fn iga_source_issue(&self) -> Option<&'static str> {
+        match self.design.as_deref() {
+            None => Some("Open a SolidCraft solid with construction history to use IGA."),
+            Some(design) => design.iga_source_issue(),
+        }
+    }
+
+    pub(super) fn require_iga_source(&self) -> Result<()> {
+        if let Some(reason) = self.iga_source_issue() {
+            return Err(refused(format!("IGA unavailable. {reason}")));
+        }
+        Ok(())
+    }
+
     /// Check the data the selected method actually consumes. No CAD reconstruction,
     /// matrix assembly or factorization in the UI checklist.
     pub fn setup_diagnostics(&self) -> Vec<Diagnostic> {
@@ -92,6 +107,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) -> Result<Option<(Value, StepResult)>> {
+    s.require_iga_source()?;
     let resolve = word(p, "resolve", &[("uniform", false), ("steps", true)])?.unwrap_or(false);
     let at = if p.get("at").is_some() { super::points(p, "at", MAX_AT)? } else { Vec::new() };
     let shapes = bodies(s, p, warnings)?;

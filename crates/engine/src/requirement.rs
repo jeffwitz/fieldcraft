@@ -22,6 +22,8 @@ use crate::{CommandSpec, Session, catalogue};
 pub enum Requirement {
     /// An open SolidCraft design (`geometry.open`).
     Design,
+    /// A constructive CAD source from which the IGA solver can attempt volume construction.
+    IgaSource,
     /// Geometry to mesh: an open design or an imported surface.
     Geometry,
     /// A datum plane, axis or point.
@@ -153,6 +155,7 @@ impl Requirement {
         let has_elements = !m.elements().is_empty();
         match self {
             Requirement::Design => s.design.is_some(),
+            Requirement::IgaSource => s.iga_source_issue().is_none(),
             Requirement::Geometry => s.design.is_some() || !s.surfaces.is_empty(),
             Requirement::Datum => !m.datums().is_empty(),
             Requirement::DatumPlane => m.datums().values().any(|d| d.plane().is_some()),
@@ -227,6 +230,7 @@ impl Requirement {
     pub fn what(self) -> &'static str {
         match self {
             Requirement::Design => "an open design",
+            Requirement::IgaSource => "one SolidCraft solid with supported construction history. A B-rep alone cannot supply IGA volumes",
             Requirement::Geometry => "geometry (an open design or an imported surface)",
             Requirement::Datum => "a datum",
             Requirement::DatumPlane => "a datum plane",
@@ -299,7 +303,7 @@ impl Requirement {
     /// The command that provides it.
     pub fn provider(self) -> &'static str {
         match self {
-            Requirement::Design | Requirement::Geometry => "geometry.open",
+            Requirement::Design | Requirement::IgaSource | Requirement::Geometry => "geometry.open",
             Requirement::Datum | Requirement::DatumPlane => "geometry.datum",
             Requirement::DatumAxis => "geometry.datum.axis",
             Requirement::DatumPoint => "geometry.datum.point",
@@ -496,6 +500,11 @@ impl Session {
         if spec.id == "solve.run" && self.model.steps().iter().any(|st| !st.method.is_mesh()) {
             if self.model.steps().iter().all(|st| !st.method.is_mesh() || st.procedure.fluid_domain().is_some()) {
                 missing.retain(|r| !matches!(r.0, Requirement::Analysable | Requirement::ElementSection | Requirement::ElementMaterial));
+            }
+            if self.model.steps().iter().any(|st| matches!(st.method, fieldcraft_model::steps::StaticMethod::Iga { .. }))
+                && !Requirement::IgaSource.met(self)
+            {
+                missing.push(Missing(Requirement::IgaSource));
             }
             for requirement in [Requirement::Design, Requirement::Material, Requirement::Section] {
                 if !requirement.met(self) {

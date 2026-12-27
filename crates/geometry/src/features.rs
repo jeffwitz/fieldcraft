@@ -445,6 +445,31 @@ impl History {
 }
 
 impl Design {
+    /// Exchange files also have a timeline: one Import containing a B-rep.
+    /// Inspect live operations, including inside embedded and renamed projects.
+    /// This source check does not certify the resulting volumes.
+    pub fn iga_source_issue(&self) -> Option<&'static str> {
+        use solidcraft_doc::FeatureKind;
+        const BREP: &str = "B-rep only. IGA needs SolidCraft construction history to build spline volumes.";
+        let Some(history) = &self.history else { return Some(BREP) };
+        let mut stock = false;
+        for f in history.doc.features.iter().filter(|f| !f.suppressed) {
+            match &f.kind {
+                FeatureKind::Import { .. } => return Some(BREP),
+                FeatureKind::Sketch { .. } => (),
+                FeatureKind::Box { .. } | FeatureKind::Cylinder { .. } | FeatureKind::Extrude { .. } => stock = true,
+                _ => return Some("This history contains operations outside the IGA column builder."),
+            }
+        }
+        if !stock {
+            return Some(BREP);
+        }
+        if !self.errors.is_empty() || self.bodies.len() != 1 || !self.cuts.is_empty() || self.defeat.is_some() {
+            return Some("IGA needs one successfully rebuilt solid with its original geometry.");
+        }
+        None
+    }
+
     /// The design's timeline as the script that rebuilds it, one `timeline.add` a feature, as
     /// SolidCraft's `timeline.export_script` writes it: what a solver on the part's own volumes
     /// makes them from. An error for a design not opened from a timeline.
