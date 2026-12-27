@@ -4,10 +4,10 @@ use column_elasticity::host::Measures;
 use fieldcraft_mesh::tet::geometry::closest_on_triangle;
 type Point = [f64; 3];
 
-fn norm(p: Point) -> f64 {
+pub(super) fn norm(p: Point) -> f64 {
     p.into_iter().map(|x| x * x).sum::<f64>().sqrt()
 }
-fn sub(a: Point, b: Point) -> Point {
+pub(super) fn sub(a: Point, b: Point) -> Point {
     std::array::from_fn(|i| a[i] - b[i])
 }
 fn bounds(points: &[Point]) -> [Point; 2] {
@@ -21,23 +21,26 @@ fn bounds(points: &[Point]) -> [Point; 2] {
     b
 }
 pub(super) fn body(problem: &Problem, native: &Measures) -> Result<()> {
+    geometry(problem, native.volume, &native.boundary)
+}
+pub(super) fn geometry(problem: &Problem, volume: f64, boundary: &[Point]) -> Result<()> {
     let surface = problem.part.surface();
     let points = surface.points();
     let b = bounds(points);
     let extent = norm(sub(b[1], b[0]));
     let host = problem.host_bounds;
-    if !(problem.host_volume > 0. && (native.volume * MM.powi(3) - problem.host_volume).abs() <= SAME_AREA * problem.host_volume) {
+    if !(problem.host_volume > 0. && (volume * MM.powi(3) - problem.host_volume).abs() <= SAME_AREA * problem.host_volume) {
         return Err(refused("active design and IGA volume disagree"));
     }
     if host.into_iter().zip(b).any(|(x, y)| norm(sub(x, y)) > 4. * problem.tolerance) {
         return Err(refused("host tessellation and active design bounds disagree"));
     }
     let reach = 4. * problem.tolerance;
-    let vol = native.volume * MM.powi(3);
+    let vol = volume * MM.powi(3);
     if !reach.is_finite() || !(reach > 0. && extent > 0. && vol > 0.) || (surface.volume() - vol).abs() > SAME_AREA * vol {
         return Err(refused("host and IGA volume disagree"));
     }
-    let samples: Vec<_> = native.boundary.iter().map(|p| p.map(|x| x * MM)).collect();
+    let samples: Vec<_> = boundary.iter().map(|p| p.map(|x| x * MM)).collect();
     if bounds(&samples).into_iter().zip(b).any(|(a, h)| norm(sub(a, h)) > reach) {
         return Err(refused("host and IGA bounds disagree"));
     }
@@ -62,10 +65,10 @@ pub(super) struct Group {
     pub vector: Point,
 }
 
-fn cross([a, b, c]: Point, [x, y, z]: Point) -> Point {
+pub(super) fn cross([a, b, c]: Point, [x, y, z]: Point) -> Point {
     [b * z - c * y, c * x - a * z, a * y - b * x]
 }
-fn dot(a: Point, b: Point) -> f64 {
+pub(super) fn dot(a: Point, b: Point) -> f64 {
     a.into_iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
@@ -151,6 +154,12 @@ pub(super) fn group(problem: &Problem, face: u32, caps: Option<Vec<Cap>>, m: &Me
         }
         walls
     };
+    compare(problem, face, area, vector, first)?;
+    Ok(Group { surfaces, area, vector })
+}
+
+pub(super) fn compare(problem: &Problem, face: u32, area: f64, vector: Point, first: Point) -> Result<()> {
+    let part = problem.part;
     let (facets, normal) = part.area(face);
     let surface = part.surface();
     let mut host = [0.; 3];
@@ -172,7 +181,7 @@ pub(super) fn group(problem: &Problem, face: u32, caps: Option<Vec<Cap>>, m: &Me
     {
         return Err(refused(format!("face {}: inconsistent area, normal or first moment", part.face_name(face))));
     }
-    Ok(Group { surfaces, area, vector })
+    Ok(())
 }
 
 pub(super) fn face(load: &Load) -> Option<u32> {

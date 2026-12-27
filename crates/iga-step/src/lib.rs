@@ -4,6 +4,7 @@
 //!
 //! Every number in and out is SI. The volumes and their solver work in mm, N and MPa.
 
+mod rounded;
 mod verify;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -43,10 +44,32 @@ pub struct Problem<'a> {
 /// Immutable live solution shared with the host for reference-coordinate probes.
 /// Identity matters for stale plots. No stiffness matrix or factorisation is kept.
 #[derive(Clone)]
-pub struct NativeField(std::sync::Arc<Field>);
+pub struct NativeField(std::sync::Arc<Live>);
+enum Live {
+    Columns(Field),
+    Parents(rounded::Solution),
+}
+impl Live {
+    fn read(&self, x: [f64; 3], reach: f64) -> Read {
+        let at = x.map(|c| c / MM);
+        let sample = match self {
+            Self::Columns(f) => f.at(at, reach),
+            Self::Parents(f) => f.at(at, reach),
+        };
+        sample.map(|(u, s)| (u.map(|v| v * MM), s.map(|v| v * MPA)))
+    }
+}
 impl std::fmt::Debug for NativeField {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("NativeField").field("unknowns", &self.0.unknowns()).finish()
+        f.debug_struct("NativeField")
+            .field(
+                "unknowns",
+                &match &*self.0 {
+                    Live::Columns(f) => f.unknowns(),
+                    Live::Parents(f) => f.field.free,
+                },
+            )
+            .finish()
     }
 }
 impl PartialEq for NativeField {
@@ -57,8 +80,11 @@ impl PartialEq for NativeField {
 impl NativeField {
     /// SI query. Display tessellation tolerance must not bridge a gap in a path.
     pub fn at(&self, x: [f64; 3]) -> Read {
-        let reach = f64::EPSILON.sqrt() * self.0.spacing();
-        self.0.at(x.map(|c| c / MM), reach).map(|(u, s)| (u.map(|c| c * MM), s.map(|c| c * MPA)))
+        let spacing = match &*self.0 {
+            Live::Columns(f) => f.spacing(),
+            Live::Parents(f) => f.spacing,
+        };
+        self.0.read(x, f64::EPSILON.sqrt() * spacing)
     }
 }
 pub struct Solved {
@@ -164,6 +190,9 @@ pub fn check_selections(part: &Part, supports: &[Support], loads: &[Vec<Load>], 
 /// Solves one body.
 pub fn solve(problem: &Problem) -> Result<Solved> {
     let Problem { part, material, .. } = *problem;
+    if let Some(result) = rounded::try_solve(problem)? {
+        return Ok(result);
+    }
     let volumes = Volumes::build(problem.history).map_err(|e| {
         refused(format!("the spline volumes of body `{}` (solve.static.grid solves it without them): {}", short(part.name()), e.trim()))
     })?;
@@ -227,14 +256,50 @@ pub fn solve(problem: &Problem) -> Result<Solved> {
     if applied.iter().zip(expected).any(|(a, e)| (a - e).abs() > 1e-8 * size) {
         return Err(refused("native load integral does not match the selected force"));
     }
+    let mut reactions: BTreeMap<u32, [f64; 3]> = BTreeMap::new();
+    for (cap, force) in field.reactions() {
+        let sum = reactions.entry(*owner.get(cap).ok_or_else(|| refused("lost reaction face"))?).or_insert([0.0; 3]);
+        for (s, f) in sum.iter_mut().zip(force) {
+            *s += f;
+        }
+    }
+    let reaction_total = reactions.values().fold([0.0; 3], |a, b| [a[0] + b[0], a[1] + b[1], a[2] + b[2]]);
+    finish(
+        problem,
+        volumes.count(),
+        field.unknowns(),
+        field.spans(),
+        energy(&field),
+        field.volume() * MM.powi(3),
+        applied,
+        reaction_total,
+        reactions,
+        Live::Columns(field),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish(
+    problem: &Problem,
+    volumes: usize,
+    unknowns: usize,
+    spans: usize,
+    energy: f64,
+    volume: f64,
+    applied: [f64; 3],
+    reaction_total: [f64; 3],
+    reactions: BTreeMap<u32, [f64; 3]>,
+    live: Live,
+) -> Result<Solved> {
+    let native = NativeField(std::sync::Arc::new(live));
     let reach = (4.0 * problem.tolerance / MM).max(1e-6);
-    let read = |x: [f64; 3]| -> Read { field.at(x.map(|c| c / MM), reach).map(|(u, s)| (u.map(|c| c * MM), s.map(|c| c * MPA))) };
+    let read = |x| native.0.read(x, reach);
     let spacing = problem.spacing / DEGREE as f64;
-    let surface = part.surface();
+    let surface = problem.part.surface();
     // A very fine restraint knot at a single corner otherwise colours an
     // entire coarse triangle. Add actual field evaluations when a surface
     // edge traverses a large stress contrast. Never average the peak.
-    let scale = (2. * material.young * energy(&field) / (field.volume() * MM.powi(3))).sqrt();
+    let scale = (2. * problem.material.young * energy / volume).sqrt();
     let contrast = |a: &Read, b: &Read, h: f64| {
         if h <= spacing / 128. {
             return false;
@@ -255,20 +320,12 @@ pub fn solve(problem: &Problem) -> Result<Solved> {
     )?;
     let point_faces = sampled.point_faces();
     let (max_von_mises, max_displacement) = peaks(&sampled, &point_faces);
-    let mut reactions: BTreeMap<u32, [f64; 3]> = BTreeMap::new();
-    for (cap, force) in field.reactions() {
-        let sum = reactions.entry(*owner.get(cap).ok_or_else(|| refused("lost reaction face"))?).or_insert([0.0; 3]);
-        for (s, f) in sum.iter_mut().zip(force) {
-            *s += f;
-        }
-    }
-    let reaction_total = reactions.values().fold([0.0; 3], |a, b| [a[0] + b[0], a[1] + b[1], a[2] + b[2]]);
     Ok(Solved {
-        volumes: volumes.count(),
-        unknowns: field.unknowns(),
-        spans: field.spans(),
-        strain_energy: energy(&field),
-        volume: field.volume() * MM * MM * MM,
+        volumes,
+        unknowns,
+        spans,
+        strain_energy: energy,
+        volume,
         applied_total: applied,
         reaction_total,
         reactions: reactions.into_iter().collect(),
@@ -277,7 +334,7 @@ pub fn solve(problem: &Problem) -> Result<Solved> {
         point_faces,
         max_von_mises,
         max_displacement,
-        native: NativeField(std::sync::Arc::new(field)),
+        native,
     })
 }
 

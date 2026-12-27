@@ -76,6 +76,11 @@ fn station(c: &chart::Chart, axis: usize, end: f64, target: V, eps: f64) -> Opti
 }
 
 pub(crate) fn resolve(volumes: Volumes, part: &Part, selected: Option<&BTreeSet<u32>>, tolerance: f64) -> Check<Volumes> {
+    let cuts = stations(&volumes, part, selected, tolerance)?;
+    volumes.with_wall_cuts(cuts)
+}
+
+pub(crate) fn stations(volumes: &Volumes, part: &Part, selected: Option<&BTreeSet<u32>>, tolerance: f64) -> Check<BTreeMap<usize, Vec<Ratio>>> {
     let seams = seams(part, selected)?;
     let b = volumes.body();
     let mut cuts = BTreeMap::new();
@@ -126,5 +131,5 @@ pub(crate) fn resolve(volumes: Volumes, part: &Part, selected: Option<&BTreeSet<
             }
         }
     }
-    volumes.with_wall_cuts(cuts)
+    Ok(cuts)
 }
