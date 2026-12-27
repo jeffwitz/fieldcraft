@@ -17,7 +17,7 @@ use crate::{CommandKind, CommandSpec, Result, Session, StepResult};
 
 pub const STATIC_IGA: CommandSpec = CommandSpec {
     id: "solve.static.iga",
-    label: "Solve Static Step on Spline Volumes",
+    label: "Solve Static IGA",
     params: r#"{"step": "Load", "body": "Bracket", "spacing": 4.0, "resolve": "uniform", "tolerance": 0.005, "at": [[0, 0, 0]]} — solves a linear static step (the only one when `step` is left out) for one body of the open design (the only one when `body` is left out) with no mesh, on the spline volumes the design's own features make: cubic in displacement, with knots `spacing` apart (a twenty-fourth of the bounding-box diagonal when left out). With `resolve` `"steps"` the knots close up towards the inner corner under a loaded step. The material, the step, its supports and its loads are the model's, as solve.static.grid reads them. For now a support clamps whole horizontal faces, and a load (pressure, traction, force) acts on whole horizontal faces; anything else is refused by name, as is a design whose features make no volumes. `tolerance` is that of the triangles the result is drawn on. Returns the `volumes`, the `unknowns`, the largest displacement and von Mises stress with where they are, the reaction of every supported face, the applied and reaction totals, the `volume`, the strain energy and the `points` read. The result is kept as the step's: the results display draws it, and solve.probe, results.reactions and results.export.csv read it; the model file does not keep it"#,
     form: Some(super::forms::SOLVE_STATIC_IGA),
     kind: CommandKind::Model,
@@ -43,14 +43,29 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         Some(tolerance) => tolerance,
         None => fieldcraft_fcm_step::tolerance(&options, diagonal)?,
     };
+    if !model.bonds().is_empty() || !model.connectors().is_empty() {
+        return Err(refused("IGA supports one body without bonds or connectors".into()));
+    }
+    let measured = shape.measure()?;
     let part = part(shape, tolerance)?;
     let body = [Body { part: &part, material: &material, material_name, options: &options, tolerance }];
     let supports = fieldcraft_fcm_step::supports(model, &[&part], step, &mut warnings)?.pop().unwrap_or_default();
-    let loads = fieldcraft_fcm_step::loads(model, &body, step, &mut warnings)?.pop().unwrap_or_default();
+    let mut loads = vec![];
+    for name in &step.loads {
+        let mut single = step.clone();
+        single.loads = std::collections::BTreeSet::from([name.clone()]);
+        loads.push(fieldcraft_fcm_step::loads(model, &body, &single, &mut warnings)?.pop().unwrap_or_default());
+    }
     let design = s.design.as_deref().ok_or_else(|| refused("no open design".into()))?;
+    if design.bodies.len() != 1 {
+        return Err(refused("IGA requires a design with one solid body".into()));
+    }
     let history = design.history_script()?;
+    warnings.push("IGA surface stresses are sampled. A peak at a sharp re-entrant edge is not a converged material stress.".into());
     fieldcraft_model::progress::check()?;
     let solved = fieldcraft_iga_step::solve(&Problem {
+        host_volume: measured.volume * 1e-9,
+        host_bounds: [measured.bbox_min, measured.bbox_max].map(|p| p.map(crate::units::geometry_length)),
         part: &part,
         material: &material,
         history: &history,
@@ -67,9 +82,13 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let norm = |v: [f64; 3]| v.iter().map(|c| c * c).sum::<f64>().sqrt();
     let forces = norm(solved.applied_total) + solved.reactions.iter().map(|(_, f)| norm(*f)).sum::<f64>();
-    let reactions: Vec<FaceReaction> =
-        solved.reactions.iter().map(|(face, force)| FaceReaction { body: part.name().to_string(), face: part.face_name(*face), force: *force }).collect();
-    let peak = |p: Option<fieldcraft_fcm_step::Peak>| p.map(|p| json!({"value": p.value, "at": p.at, "body": part.name(), "face": part.face_name(p.face)}));
+    let reactions: Vec<FaceReaction> = solved
+        .reactions
+        .iter()
+        .map(|(face, force)| FaceReaction { body: part.name().to_string(), face: part.face_name(*face), force: *force })
+        .collect();
+    let peak =
+        |p: Option<fieldcraft_fcm_step::Peak>| p.map(|p| json!({"value": p.value, "at": p.at, "body": part.name(), "face": part.face_name(p.face)}));
     let points: Vec<Value> = at
         .iter()
         .zip(&solved.points)
@@ -84,6 +103,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         .collect();
     let reply = json!({
         "step": step.name,
+        "method": "iga", "solved_by": "IGA",
         "body": part.name(),
         "material": material_name,
         "volumes": solved.volumes,
@@ -130,6 +150,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let tags = solved.sampled.tri_face.iter().copied().max().map_or(0, |t| t + 1);
     let grid = GridResult {
+        iga: true,
         design: DesignStamp::of(s.design.as_ref()),
         bodies: vec![part.name().to_string()],
         result,

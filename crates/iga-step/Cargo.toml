@@ -14,3 +14,4 @@ fieldcraft-fem = { workspace = true }
 fieldcraft-fcm = { workspace = true }
 fieldcraft-fcm-step = { workspace = true }
 column-elasticity = { path = "../../../SolidCraftTrivariate/tools/column-elasticity" }
+fieldcraft-mesh = { workspace = true }

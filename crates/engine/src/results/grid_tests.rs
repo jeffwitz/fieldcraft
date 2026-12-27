@@ -62,6 +62,7 @@ fn square(step: &str) -> GridResult {
         plastic_strain: Vec::new(),
     };
     GridResult {
+        iga: false,
         design: DesignStamp::default(),
         bodies: vec!["Block".into()],
         result,

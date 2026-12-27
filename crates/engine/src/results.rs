@@ -229,8 +229,9 @@ impl StepResult {
         }
         match self.grid() {
             Some(g) => Err(EngineError::Params(format!(
-                "step `{}` was solved on a grid (solve.static.grid): its result is kept on the surface of {}, with no mesh, and {what} reads a result on a mesh (solve.static)",
+                "step `{}` was solved {}: its result is kept on the surface of {}, with no mesh, and {what} reads a result on a mesh (solve.static)",
                 short(self.step()),
+                g.origin(),
                 g.named()
             ))),
             None => Ok(()),
@@ -312,6 +313,8 @@ impl PartialEq for DesignStamp {
 /// ([`StepResult::on_mesh`]), and files do not keep it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GridResult {
+    /// This sampled field came from native spline volumes.
+    pub iga: bool,
     /// The design it was solved on: the result is current only while the session's is that one.
     pub design: DesignStamp,
     /// The bodies solved, in the order of the solve.
@@ -331,6 +334,10 @@ pub struct GridResult {
 }
 
 impl GridResult {
+    pub fn origin(&self) -> &'static str {
+        if self.iga { "with IGA (solve.static.iga)" } else { "on a grid (solve.static.grid)" }
+    }
+
     /// Where the values of point `label` are in [`Self::result`]'s lists.
     pub fn index(&self, label: u32) -> Option<usize> {
         let i = usize::try_from(label.checked_sub(GRID_LABELS)?).ok()?;

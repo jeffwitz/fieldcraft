@@ -863,7 +863,8 @@ fn grid_reactions(s: &Session, step: &str, grid: &crate::results::GridResult, se
         let other = set.geometry.iter().any(|g| !grid.bodies.contains(&g.body) || g.entity.dimension() < 2);
         if mesh || other {
             return Err(EngineError::Params(format!(
-                "step `{step}` was solved on a grid, which keeps the reactions of faces of {}: set `{name}` has {}",
+                "step `{step}` was solved {}, which keeps the reactions of faces of {}: set `{name}` has {}",
+                grid.origin(),
                 grid.named(),
                 if mesh { "nodes or elements of a mesh" } else { "edges, vertices or another body" }
             )));
@@ -884,7 +885,7 @@ fn grid_reactions(s: &Session, step: &str, grid: &crate::results::GridResult, se
         "sets": per_set,
         "total": total,
         "applied": grid.result.applied_total,
-        "note": "solved on a grid: the force of each supported face is kept, not where on the face it acts, so no moment is summed",
+        "note": if grid.iga { "solved with IGA, reaction forces by face only" } else {"solved on a grid: the force of each supported face is kept, not where on the face it acts, so no moment is summed"},
     }))
 }
 

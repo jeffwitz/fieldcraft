@@ -63,7 +63,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             match s.execute(id, &params) {
                 Ok(r) if id.starts_with("solve") => {
                     println!("{name} {id} {:.1} s", t.elapsed().as_secs_f64());
-                    for k in ["volumes", "unknowns", "dofs", "samples", "max_displacement", "max_von_mises", "applied_total", "reaction_total", "volume", "strain_energy", "warnings", "points"] {
+                    for k in [
+                        "volumes",
+                        "unknowns",
+                        "dofs",
+                        "samples",
+                        "max_displacement",
+                        "max_von_mises",
+                        "applied_total",
+                        "reaction_total",
+                        "volume",
+                        "strain_energy",
+                        "warnings",
+                        "points",
+                    ] {
                         if let Some(v) = r.get(k) {
                             println!("  {k} {v}");
                         }
@@ -79,7 +92,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ("results.reactions", json!({"step": "Load"})),
             ("solve.probe", json!({"step": "Load", "at": at})),
             ("results.export.csv", json!({"step": "Load", "what": "reactions", "path": format!("{}/{name}.csv", a[1])})),
-            ("view.image.save", json!({"path": format!("{}/{name}.png", a[1]), "size": [1200, 800], "camera": {"yaw": -60, "pitch": 48, "distance": 45, "target": [10, 10, 7]}})),
+            (
+                "view.image.save",
+                json!({"path": format!("{}/{name}.png", a[1]), "size": [1200, 800], "camera": {"yaw": -60, "pitch": 48, "distance": 45, "target": [10, 10, 7]}}),
+            ),
         ] {
             match s.execute(id, &params) {
                 Ok(r) => println!("  {id} ok {}", r.to_string().chars().take(if id == "solve.probe" { 6000 } else { 200 }).collect::<String>()),
@@ -89,7 +105,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     // The same model in another material, by a force, then what is not solved yet.
     s.execute("model.material.create", &json!({"name": "Alu", "elastic": {"type": "isotropic", "young": 70000, "poisson": 0.33}}))?;
-    println!("section {:?}", s.execute("model.section.edit", &json!({"name": "Solid", "set": "all", "material": "Alu", "kind": {"type": "solid"}})).map(|_| "Alu").map_err(|e| e.to_string()));
+    println!(
+        "section {:?}",
+        s.execute("model.section.edit", &json!({"name": "Solid", "set": "all", "material": "Alu", "kind": {"type": "solid"}}))
+            .map(|_| "Alu")
+            .map_err(|e| e.to_string())
+    );
     s.run_script(&json!([
         {"command": "model.load.create", "params": {"name": "Push", "type": "force", "target": {"set": "loaded"}, "vector": [30, 0, -100]}},
         {"command": "model.step.create", "params": {"name": "Alu", "procedure": {"type": "static"}, "boundary_conditions": ["Clamp"], "loads": ["Push"]}},
@@ -109,9 +130,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     // The same points of both, the mesh made fine round the loaded faces.
     let fine: f64 = a.get(6).map_or(Ok(size), |v| v.parse())?;
-    let near_faces: Vec<Value> = shape.faces().iter().filter(|f| ["F2:", "F3:"].iter().any(|p| f.name.starts_with(p))).map(|f| json!(f.name)).collect();
+    let near_faces: Vec<Value> =
+        shape.faces().iter().filter(|f| ["F2:", "F3:"].iter().any(|p| f.name.starts_with(p))).map(|f| json!(f.name)).collect();
     for face in &near_faces {
-        println!("seed {:?}", s.execute("mesh.seed.face", &json!({"faces": [{"body": body, "face": face}], "size": fine})).map_err(|e| e.to_string()).map(|_| ()));
+        println!(
+            "seed {:?}",
+            s.execute("mesh.seed.face", &json!({"faces": [{"body": body, "face": face}], "size": fine})).map_err(|e| e.to_string()).map(|_| ())
+        );
     }
     s.execute("mesh.tet.generate", &json!({"size": 4.0, "order": "quadratic"}))?;
     for step in ["Load", "Alu"] {
@@ -122,7 +147,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 continue;
             }
         }
-        let near = json!([[13.5, 10, 5], [10, 13.5, 5], [6.5, 10, 5], [10, 6.5, 5], [12.75, 10, 5], [7.25, 10, 5], [10, 12.75, 5], [12.75, 10, 2.5], [13.5, 10, 3], [15, 10, 8], [17, 10, 5]]);
+        let near = json!([
+            [13.5, 10, 5],
+            [10, 13.5, 5],
+            [6.5, 10, 5],
+            [10, 6.5, 5],
+            [12.75, 10, 5],
+            [7.25, 10, 5],
+            [10, 12.75, 5],
+            [12.75, 10, 2.5],
+            [13.5, 10, 3],
+            [15, 10, 8],
+            [17, 10, 5]
+        ]);
         let fem = s.execute("solve.probe", &json!({"step": step, "at": near}))?;
         let nodes = fem["nodes"].as_array().unwrap().clone();
         let at: Vec<Value> = nodes.iter().map(|n| n["xyz"].clone()).collect();

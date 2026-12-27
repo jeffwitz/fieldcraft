@@ -4,7 +4,8 @@
 //!
 //! Every number in and out is SI. The volumes and their solver work in mm, N and MPa.
 
-use std::collections::BTreeMap;
+mod verify;
+use std::collections::{BTreeMap, BTreeSet};
 
 use column_elasticity::host::{Cap, Conditions, Exposed, Field, Volumes};
 use fieldcraft_fcm::{Load, Material, Support};
@@ -24,11 +25,13 @@ const SAME_AREA: f64 = 5e-3;
 
 pub struct Problem<'a> {
     pub part: &'a Part,
+    pub host_volume: f64,
+    pub host_bounds: [[f64; 3]; 2],
     pub material: &'a Material,
     /// The design's history, as `timeline.export_script` gives it.
     pub history: &'a str,
     pub supports: &'a [Support],
-    pub loads: &'a [Load],
+    pub loads: &'a [Vec<Load>],
     pub spacing: f64,
     /// Grades the knots at a loaded step.
     pub resolve: bool,
@@ -94,8 +97,16 @@ fn holds(part: &Part, face: u32, x: [f64; 2]) -> bool {
 /// The caps of the volumes that lie on host face `face`.
 fn caps(part: &Part, exposed: &[Exposed], face: u32) -> Result<(Vec<Cap>, f64)> {
     let (z, sign) = level(part, face)?;
+    let tag = part.face_name(face);
+    let id = tag
+        .strip_prefix('F')
+        .and_then(|v| v.split_once(':'))
+        .and_then(|(id, _)| id.parse::<u64>().ok())
+        .ok_or_else(|| refused(format!("face {tag} has no feature identity")))?;
+    let owner = format!("feature-{id}");
     let found: Vec<Cap> = exposed
         .iter()
+        .filter(|e| e.operations.contains(&owner))
         .filter(|e| e.cap.1 == (sign > 0.0) && (e.point[2] * MM - z).abs() < 1e-9 && holds(part, face, [e.point[0] * MM, e.point[1] * MM]))
         .map(|e| e.cap)
         .collect();
@@ -112,64 +123,49 @@ pub fn solve(problem: &Problem) -> Result<Solved> {
         refused(format!("the spline volumes of body `{}` (solve.static.grid solves it without them): {}", short(part.name()), e.trim()))
     })?;
     let exposed = volumes.caps().map_err(refused)?;
+    let mut owner = BTreeMap::new();
+    let mut selected = BTreeMap::new();
+    let mut loaded = BTreeSet::new();
     let mut conditions = Conditions::default();
-    let mut owner: BTreeMap<Cap, u32> = BTreeMap::new();
+    let mut tags = BTreeSet::new();
     for support in problem.supports {
-        if support.fixed != [true; 3] || support.value != [0.0; 3] {
-            return Err(refused(format!(
-                "the support of face `{}` holds some components only, or moves them: faces are clamped whole for now",
-                short(&part.face_name(support.face))
-            )));
+        if support.fixed != [true; 3] || support.value != [0.; 3] {
+            return Err(refused(format!("face {} needs a whole fixed clamp", part.face_name(support.face))));
         }
-        for cap in caps(part, &exposed, support.face)?.0 {
-            owner.insert(cap, support.face);
-            conditions.clamped.insert(cap);
-        }
+        tags.insert(support.face);
     }
-    for load in problem.loads {
-        let (face, traction) = match *load {
-            Load::Pressure { face, pressure } => (face, [0.0, 0.0, -pressure * level(part, face)?.1]),
-            Load::Traction { face, traction } => (face, traction),
-            Load::Force { face, force } => {
-                let area = part.area(face).0;
-                (face, force.map(|c| c / area))
+    for load in problem.loads.iter().flatten() {
+        tags.insert(verify::face(load)?);
+    }
+    for tag in tags {
+        let group = caps(part, &exposed, tag)?.0;
+        for &cap in &group {
+            if owner.insert(cap, tag).is_some() {
+                return Err(refused("a cap belongs to more than one selected face"));
             }
-            Load::Gravity { .. } => return Err(refused("gravity on the spline volumes")),
-        };
-        for cap in caps(part, &exposed, face)?.0 {
-            let sum = conditions.traction.entry(cap).or_insert([0.0; 3]);
-            for (s, t) in sum.iter_mut().zip(traction) {
-                *s += t / MPA;
+            if problem.supports.iter().any(|s| s.face == tag) {
+                conditions.clamped.insert(cap);
+            }
+            if problem.loads.iter().flatten().any(|l| verify::face(l).ok() == Some(tag)) {
+                loaded.insert(cap);
             }
         }
+        selected.insert(tag, group);
     }
-    let field = volumes
-        .solve(problem.spacing / MM, material.young / MPA, material.poisson, &conditions, problem.resolve)
-        .map_err(|e| Error::Params(format!("the solve on the spline volumes: {e}")))?;
-    // What was loaded is what the host's faces are: their facets' area, to its chords.
+    let prepared = volumes.prepare(problem.spacing / MM, loaded, problem.resolve).map_err(refused)?;
+    verify::body(problem, prepared.measures())?;
+    let mut groups = BTreeMap::new();
+    for (tag, group) in selected {
+        groups.insert(tag, verify::group(problem, tag, group, prepared.measures())?);
+    }
+    let (expected, size) = verify::apply(problem, &groups, &mut conditions)?;
+    let field = prepared.solve(material.young / MPA, material.poisson, &conditions).map_err(refused)?;
     let applied = field.applied();
-    let mut expected = [0.0; 3];
-    let mut size = 0.0;
-    for load in problem.loads {
-        let term = match *load {
-            Load::Pressure { face, pressure } => part.area(face).1.map(|c| -pressure * c),
-            Load::Traction { face, traction } => traction.map(|c| c * part.area(face).0),
-            Load::Force { force, .. } => force,
-            Load::Gravity { .. } => [0.0; 3],
-        };
-        size += term.iter().map(|c| c * c).sum::<f64>().sqrt();
-        for (e, t) in expected.iter_mut().zip(term) {
-            *e += t;
-        }
+    if applied.iter().zip(expected).any(|(a, e)| (a - e).abs() > 1e-8 * size) {
+        return Err(refused("native load integral does not match the selected force"));
     }
-    if applied.iter().zip(expected).any(|(a, e)| (a - e).abs() > SAME_AREA * size) {
-        return Err(Error::Params(format!("the volumes carry {applied:?} N where the faces of the body carry {expected:?} N: the caps are not those faces")));
-    }
-
     let reach = (4.0 * problem.tolerance / MM).max(1e-6);
-    let read = |x: [f64; 3]| -> Read {
-        field.at(x.map(|c| c / MM), reach).map(|(u, s)| (u.map(|c| c * MM), s.map(|c| c * MPA)))
-    };
+    let read = |x: [f64; 3]| -> Read { field.at(x.map(|c| c / MM), reach).map(|(u, s)| (u.map(|c| c * MM), s.map(|c| c * MPA))) };
     let spacing = problem.spacing / DEGREE as f64;
     let surface = part.surface();
     let sampled = sampled::refine(surface.points(), surface.triangles(), surface.tri_face(), |x, _| match read(x) {
