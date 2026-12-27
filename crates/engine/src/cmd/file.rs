@@ -604,7 +604,10 @@ fn keep(s: &Session, p: &Value) -> Result<Keep> {
 /// What a file of `s` saved with `keep` holds, in words: what a person sending it shares.
 fn contents(s: &Session, keep: Keep) -> Vec<String> {
     let mut out = vec!["the model definition, its mesh and the commands that built it".to_string()];
-    let steps: Vec<&str> = s.result_steps().map(|(n, _)| n).collect();
+    let steps: Vec<&str> = s.results.iter().filter_map(|(name, (_, result))| result.as_stored().map(|_| name.as_str())).collect();
+    if keep.results && steps.len() < s.results.len() {
+        out.push("Grid and IGA steps keep their settings only. Run Solve again after reopening to display their fields.".into());
+    }
     if keep.results && !steps.is_empty() {
         let count = if steps.len() == 1 { "1 step".to_string() } else { format!("{} steps", steps.len()) };
         out.push(format!("the results of {count} ({})", steps.join(", ")));

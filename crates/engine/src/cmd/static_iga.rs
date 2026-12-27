@@ -160,6 +160,7 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
     }
     let measured = shape.measure()?;
     let mut warnings = std::mem::take(warnings);
+    warnings.push("The project keeps IGA settings only. Run Solve again after reopening to display the fields.".into());
     warnings.push("IGA surface stresses are sampled. A peak at a sharp re-entrant edge is not a converged material stress.".into());
     fieldcraft_model::progress::check()?;
     let solved = fieldcraft_iga_step::solve(&Problem {
