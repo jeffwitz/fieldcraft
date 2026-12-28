@@ -1,4 +1,4 @@
-//! Terminal closed floor rounds use the full three-dimensional parent map.
+//! Sharp or finished native volumes use the full three-dimensional parent map.
 //! Face sets, SI units, display and live probes follow the regular step.
 use super::*;
 use column_elasticity::parents::{self, Geometry};
@@ -69,24 +69,32 @@ fn regions(p: &Problem, volumes: &Volumes, g: &Geometry, tag: u32) -> Result<BTr
 }
 
 pub(super) fn try_solve(p: &Problem) -> Result<Option<Solved>> {
-    let Some((source, edit)) = FloorRound::split(&parse(p.history).map_err(refused)?).map_err(refused)? else { return Ok(None) };
-    let [bc] = p.supports else { return Err(refused("a rounded parent step requires one fixed face")) };
+    let raw = parse(p.history).map_err(refused)?;
+    let (source, edit) = match FloorRound::split(&raw).map_err(refused)? {
+        Some((source, edit)) => (source, Some(edit)),
+        None if matches!(p.resolve, Grading::NativeUniform | Grading::NativeClamps) => (raw, None),
+        None => return Ok(None),
+    };
+    let [bc] = p.supports else { return Err(refused("native volume IGA requires one fixed face")) };
     if bc.fixed != [true; 3] || bc.value != [0.; 3] {
-        return Err(refused("a rounded parent step requires zero displacement on the entire support"));
+        return Err(refused("native volume IGA requires zero displacement on the entire support"));
     }
-    let [loads] = p.loads else { return Err(refused("a rounded parent step requires one pressure")) };
-    let [Load::Pressure { face, pressure }] = loads.as_slice() else { return Err(refused("select one face for normal pressure on rounded parents")) };
+    let [loads] = p.loads else { return Err(refused("native volume IGA requires one pressure")) };
+    let [Load::Pressure { face, pressure }] = loads.as_slice() else { return Err(refused("select one face for normal pressure on native volumes")) };
     let depth = match p.resolve {
-        Grading::Uniform => 0,
-        Grading::Clamps => CLAMP_DEPTH,
-        _ => return Err(refused("rounded parents support Uniform or Clamps grading")),
+        Grading::Uniform | Grading::NativeUniform => 0,
+        Grading::Clamps | Grading::NativeClamps => CLAMP_DEPTH,
+        _ => return Err(refused("native volumes support Uniform or Clamps grading")),
     };
     let mut volumes = Volumes::build(&source.to_string()).map_err(refused)?;
     // The edit retains the order of the original faces and appends the
     // blend. Transfer seams in the straight generator before rolling it.
     let tags = BTreeSet::from([bc.face, *face]);
     let cuts = hex::seams::stations(&volumes, p.part, Some(&tags), p.tolerance).map_err(refused)?;
-    volumes = volumes.with_floor_round(&edit).map_err(refused)?.with_wall_cuts(cuts).map_err(refused)?;
+    if let Some(edit) = edit {
+        volumes = volumes.with_floor_round(&edit).map_err(refused)?;
+    }
+    volumes = volumes.with_wall_cuts(cuts).map_err(refused)?;
     let geometry = Geometry::new(volumes.body(), ORDER).map_err(|e| refused(e.to_string()))?;
     verify::geometry(p, geometry.volume, &geometry.boundary)?;
     let fixed = regions(p, &volumes, &geometry, bc.face)?;

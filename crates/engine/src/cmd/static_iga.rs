@@ -33,7 +33,7 @@ use fieldcraft_model::{
 pub const MESH_IGA: CommandSpec = CommandSpec {
     id: "mesh.iga",
     label: "IGA Mesh",
-    params: r#"{"step":"Load","spacing":4.0,"resolve":"uniform"} — select cubic IGA and save its target knot spacing and grading on a static step. Omit spacing for automatic sizing. Grading choices are uniform, steps, clamps, reentrant and edges. Solve builds the spans without changing the design or a FEM mesh."#,
+    params: r#"{"step":"Load","spacing":4.0,"resolve":"uniform"} — select cubic IGA and save its target knot spacing and grading on a static step. Use native_uniform or native_clamps for the parent solver with one fixed face and one pressure. Omit spacing for automatic sizing. Grading choices are uniform, steps, clamps, reentrant and edges. Solve builds the spans without changing the design or a FEM mesh."#,
     form: Some(super::forms::MESH_IGA),
     kind: CommandKind::Model,
     requires: &[Requirement::IgaSource, Requirement::Step],
@@ -176,6 +176,13 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
         tolerance,
         at: &at,
     })?;
+    let vertices = solved.native.parent_vertices();
+    if let Some(points) = vertices.filter(|v| !v.is_empty()) {
+        warnings.push(format!(
+            "Native IGA used singular quadrature at {} isolated map vertices. Stress is undefined at these points. Check probes away from them.",
+            points.len()
+        ));
+    }
     if solved.sampled.stopped.is_some() {
         warnings.push("Surface sampling reached its limit. Use a path through the native field to check local peaks.".into());
     }
@@ -209,6 +216,8 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
         "method": "iga", "solved_by": "IGA",
         "body": part.name(),
         "material": material_name,
+        "volume_solver": if vertices.is_some() { "parents" } else { "columns" },
+        "singular_span_vertices": vertices,
         "volumes": solved.volumes,
         "knot_spans": solved.spans,
         "degree": fieldcraft_iga_step::DEGREE,

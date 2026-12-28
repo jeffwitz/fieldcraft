@@ -38,14 +38,30 @@ than 134,838 unknowns, more than 0.0023319 mm and more than 0.38717 N mm.
 These checks do not establish convergence in stress or displacement.
 The project stores the step settings. Recompute the IGA field after reopening.
 
-## Closed floor rounds
+## Native volumes and ordered floor finishes
 
-The optional parent path accepts a single terminal SolidCraft fillet on
-a supported smooth floor loop. The history must contain one named edge,
-a constant literal radius in millimetres and an unambiguous owning floor.
-Imported solids still cannot select IGA. The presence of a final fillet
-only makes the history a candidate. Its native construction, orientation,
-span regularity and agreement with the active design are checked at solve.
+In the static step, choose IGA and then Native volumes · uniform or
+Native volumes · clamp edges. These modes are saved as native_uniform
+and native_clamps. They opt a sharp design into the tensor parent solver.
+The previous sharp settings still run the column solver. Selecting a
+native mode never silently falls back to another solver. A saved step
+with a new option needs this fork. The result summary identifies the
+volume solver as parents or columns.
+
+On a supported SolidCraft finish history, Uniform and Clamp edges retain
+their existing parent behavior too. Rebuild the sharp source and replay the
+terminal fillet or chamfer operations on named edges. Adjacent walls can
+be selected together. Separate operations may not touch a previously
+treated corner. Require constant positive millimetre dimensions and a
+single common floor height. Imported solids remain ineligible. The command
+checks the design, support and pressure geometry before assembly.
+
+The native solver grades the neighbor underneath the clamp and transfers
+only support stations across a second interface. Exposed ends of a
+partially fixed face get full-multiplicity knots. A certified isolated
+simple vertex uses transformed quadrature. Its parent index and parameters
+are reported in singular_span_vertices. The sampled maximum is not a
+stress estimate at such a point.
 
 For this path select a single fixed geometry face, one distinct face with
 normal pressure and one isotropic material. Choose Uniform or Clamps.
@@ -81,3 +97,17 @@ saves the steps and then opens the embedded files from a different folder.
 ```sh
 python3 scripts/check-rounded-iga.py target/debug/fieldcraft-cli demo --make-from ../SolidCraftTrivariate
 ```
+
+
+Run the additional stored-step regressions in a fresh directory.
+
+```sh
+python3 scripts/check-rounded-iga.py target/debug/fieldcraft-cli demo-junctions --junctions --make-from ../SolidCraftTrivariate
+```
+
+The sharp clamp regression uses a nonaffine target of 0.392 to 0.395
+N mm, a corner displacement check and reaction balance. Separate checks
+exercise a mixed miter, opposite round ends and consecutive operations on
+one floor and on different recesses. All use ordinary face selections.
+The previous R1 regression tracks the corrected standalone solver.
+No peak-stress or mesh-convergence criterion is inferred.

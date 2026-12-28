@@ -78,6 +78,14 @@ impl PartialEq for NativeField {
     }
 }
 impl NativeField {
+    /// Distinguish the volume solver from the reference column discretization.
+    pub fn parent_vertices(&self) -> Option<&[(usize, [f64; 3])]> {
+        match &*self.0 {
+            Live::Columns(_) => None,
+            Live::Parents(f) => Some(&f.field.singular_vertices),
+        }
+    }
+
     /// SI query. Display tessellation tolerance must not bridge a gap in a path.
     pub fn at(&self, x: [f64; 3]) -> Read {
         let spacing = match &*self.0 {

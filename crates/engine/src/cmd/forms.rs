@@ -2077,6 +2077,8 @@ const IGA_GRADING: &[(&str, &str)] = &[
     ("clamps", "Clamp edges"),
     ("reentrant", "Re-entrant edges"),
     ("edges", "Clamps and re-entrant edges"),
+    ("native_uniform", "Native volumes · uniform"),
+    ("native_clamps", "Native volumes · clamp edges"),
 ];
 
 const STEP_METHOD: Field = variants(

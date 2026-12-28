@@ -453,14 +453,14 @@ impl Design {
         const BREP: &str = "B-rep only. IGA needs SolidCraft construction history to build spline volumes.";
         let Some(history) = &self.history else { return Some(BREP) };
         let mut stock = false;
-        let mut active = history.doc.features.iter().filter(|f| !f.suppressed).peekable();
-        while let Some(f) = active.next() {
+        let mut finishing = false;
+        for f in history.doc.features.iter().filter(|f| !f.suppressed) {
             match &f.kind {
                 FeatureKind::Import { .. } => return Some(BREP),
-                FeatureKind::Sketch { .. } => (),
-                FeatureKind::Box { .. } | FeatureKind::Cylinder { .. } | FeatureKind::Extrude { .. } => stock = true,
-                FeatureKind::Fillet { .. } if stock && active.peek().is_none() => (),
-                _ => return Some("IGA supports sharp columns or one final smooth floor fillet."),
+                FeatureKind::Sketch { .. } if !finishing => (),
+                FeatureKind::Box { .. } | FeatureKind::Cylinder { .. } | FeatureKind::Extrude { .. } if !finishing => stock = true,
+                FeatureKind::Fillet { .. } | FeatureKind::Chamfer { .. } if stock => finishing = true,
+                _ => return Some("IGA supports vertical extrusions followed by compatible floor fillets and chamfers."),
             }
         }
         if !stock {

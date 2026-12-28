@@ -1949,6 +1949,9 @@ pub enum Grading {
     Clamps,
     Reentrant,
     Edges,
+    /// Opt in to tensor parents even on a sharp design. Preserve older steps.
+    NativeUniform,
+    NativeClamps,
 }
 
 impl StaticMethod {
