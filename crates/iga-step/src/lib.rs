@@ -191,7 +191,7 @@ pub fn check_selections(part: &Part, supports: &[Support], loads: &[Vec<Load>], 
         if verify::horizontal(part, face) {
             upper |= loaded.contains(&face) && level(part, face)?.1 > 0.;
         } else {
-            verify::check_wall(part, face, matches!(resolve, Grading::NativeClamps | Grading::NativeUniform))?;
+            verify::check_wall(part, face, matches!(resolve, Grading::NativeClamps | Grading::NativeUniform | Grading::NativeEdges))?;
         }
         if loaded.contains(&face) && supports.iter().any(|b| b.face == face && b.fixed == [true; 3]) {
             return Err(refused(format!("load on fully prescribed face {}", part.face_name(face))));

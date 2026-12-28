@@ -24,7 +24,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let mut warnings = vec![];
     use fieldcraft_model::steps::Grading;
     let mode = super::opt::<Grading>(p, "resolve")?.unwrap_or_default();
-    if matches!(mode, Grading::NativeUniform | Grading::NativeClamps) {
+    if matches!(mode, Grading::NativeUniform | Grading::NativeClamps | Grading::NativeEdges) {
         return Err(EngineError::Params("Native volume grading is available only in the IGA step".into()));
     }
     if mode == Grading::Steps {

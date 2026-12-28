@@ -104,7 +104,7 @@ fn selected(p: &Problem, body: &WideNurbsBody, geometry: &Geometry, tags: BTreeS
 }
 
 pub(super) fn check_route(history: &str, resolve: Grading, supports: &[Support]) -> Result<()> {
-    if matches!(resolve, Grading::NativeClamps | Grading::NativeUniform)
+    if matches!(resolve, Grading::NativeClamps | Grading::NativeUniform | Grading::NativeEdges)
         || FloorRound::split(&parse(history).map_err(refused)?).map_err(refused)?.is_some()
     {
         check_supports(supports)?;
@@ -232,14 +232,14 @@ pub(super) fn try_solve(p: &Problem) -> Result<Option<Solved>> {
     let raw = parse(p.history).map_err(refused)?;
     let (source, edit) = match FloorRound::split(&raw).map_err(refused)? {
         Some((source, edit)) => (source, Some(edit)),
-        None if matches!(p.resolve, Grading::NativeUniform | Grading::NativeClamps) => (raw, None),
+        None if matches!(p.resolve, Grading::NativeUniform | Grading::NativeClamps | Grading::NativeEdges) => (raw, None),
         None => return Ok(None),
     };
     check_supports(p.supports)?;
     let depth = match p.resolve {
         Grading::Uniform | Grading::NativeUniform => 0,
-        Grading::Clamps | Grading::NativeClamps => CLAMP_DEPTH,
-        _ => return Err(refused("native volumes support Uniform or Clamps grading")),
+        Grading::Clamps | Grading::NativeClamps | Grading::NativeEdges => CLAMP_DEPTH,
+        _ => return Err(refused("select native_uniform, native_clamps or native_edges for native volumes")),
     };
     let tags = p.supports.iter().map(|bc| bc.face).chain(p.loads.iter().flatten().filter_map(verify::face)).collect();
     let body = native_body(p, source, edit, &tags)?;
@@ -248,7 +248,7 @@ pub(super) fn try_solve(p: &Problem) -> Result<Option<Solved>> {
     let groups = selected(p, &body, &geometry, tags)?;
     let problem = study(p, &groups, depth)?;
     let values: Vec<_> = p.supports.iter().map(|bc| std::array::from_fn(|i| bc.fixed[i].then_some(bc.value[i] / MM))).collect();
-    let field = parents::solve_prescribed(&body, &problem, &values).map_err(|e| refused(e.to_string()))?;
+    let field = parents::solve_graded(&body, &problem, &values, p.resolve == Grading::NativeEdges).map_err(|e| refused(e.to_string()))?;
     check_integrals(&problem, &geometry, &field)?;
     let bindings = transfer::bind(p, &geometry, &field, groups)?;
     let reactions = p.supports.iter().map(|bc| bc.face).zip(field.reactions.iter().copied()).collect();

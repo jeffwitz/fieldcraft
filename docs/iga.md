@@ -1,15 +1,15 @@
 # Static analysis on spline volumes
 
-Experimental fork of FieldCraft 0.11.0 at e0652cf. The adaptation lives on the personal fork’s main branch. The column solver stays in
-[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/bce9af53d786e6ee89de0ce253b2b977dbbb8ddd/tools/column-elasticity).
+Experimental fork of FieldCraft 0.11.0 at e0652cf. The IGA adapter lives in the personal fork. The spline solver stays in
+[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/197a2090eea08ec457c20097246609aa0f5ac96f/tools/column-elasticity).
 
 ## Build in a fresh directory
 
-Use the usual FieldCraft prerequisites. The helper fetches the pinned solver
+Use the usual FieldCraft prerequisites. For a review build, set FIELDCRAFT_REF to the head branch shown on the pull request. The helper fetches the pinned solver
 as a sibling of the checkout and refuses a different existing revision.
 
 ```sh
-git clone --branch main --single-branch https://github.com/jeffwitz/fieldcraft.git
+git clone --branch "${FIELDCRAFT_REF:-main}" --single-branch https://github.com/jeffwitz/fieldcraft.git
 cd fieldcraft
 ./scripts/build-iga.sh --release
 ./target/release/fieldcraft
@@ -17,8 +17,10 @@ cd fieldcraft
 
 ## Native volumes with several supports and loads
 
-Choose **Native volumes · uniform** or **Native volumes · clamp edges**
-(`native_uniform` or `native_clamps`). Supported terminal edge finishes
+Choose **Native volumes · uniform**, **Native volumes · clamp edges** or **Native volumes · clamp edges and shoulders**
+(`native_uniform`, `native_clamps`, `native_edges`). The last option adds knots
+at shoulders where an interface ends within a continuing face. Automatic cuts
+inside one prescribed Cartesian plane do not require edge grading. Supported terminal edge finishes
 also select the parent solver with `uniform` or `clamps`. Check
 `volume_solver` in the reply for `parents`. The table below describes the
 original column solver on sharp designs.

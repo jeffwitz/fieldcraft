@@ -723,10 +723,12 @@ fn iga_native_stepped_bore_loads() {
         s.execute("model.load.create", &json!({"name":name,"type":"pressure","set":name,"magnitude":magnitude})).unwrap();
     }
     s.execute("model.step.edit", &json!({"name":"Combined","loads":["Bore","Seat"],"boundary_conditions":["HoldY"]})).unwrap();
-    s.execute("mesh.iga", &json!({"step":"Combined","spacing":8,"resolve":"native_clamps"})).unwrap();
+    s.execute("mesh.iga", &json!({"step":"Combined","spacing":8,"resolve":"native_edges"})).unwrap();
     let reply = s.execute("solve.run", &json!({})).unwrap();
     let r = &reply["steps"][0]["summary"];
-    eprintln!("bore {r}");
     assert_eq!(r["volume_solver"], "parents");
-    assert!(r["strain_energy"].as_f64().unwrap() > 0.);
+    let energy = r["strain_energy"].as_f64().unwrap();
+    // Public engineering regression at fixed size, not a continuum limit.
+    assert!((energy - 0.2059).abs() < 0.0005, "{r}");
+    eprintln!("Native shoulder energy {energy}, unknowns {}", r["unknowns"]);
 }
