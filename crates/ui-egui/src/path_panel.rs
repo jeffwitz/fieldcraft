@@ -31,8 +31,10 @@ pub struct Editor {
     pub selected: Option<usize>,
 }
 
-fn fields(result: &StepResult) -> Vec<Field> {
-    Field::available(result).filter(|f| *f != Field::ContactStatus).collect()
+/// The fields a path can plot: those `results.path` takes for `result` in `model` (the fatigue
+/// fields of an assessed linear static step included), less the categorical contact status.
+fn fields(model: &fieldcraft_model::Model, result: &StepResult) -> Vec<Field> {
+    fieldcraft_engine::results::available_in(model, result).into_iter().filter(|f| *f != Field::ContactStatus).collect()
 }
 
 fn stored_frames(result: &StepResult, field: Field) -> usize {
@@ -54,8 +56,8 @@ fn stored_frames(result: &StepResult, field: Field) -> usize {
 }
 
 impl Editor {
-    fn new(step: String, result: &StepResult, contour: Option<Field>, pick: Pick) -> Self {
-        let available = fields(result);
+    fn new(step: String, model: &fieldcraft_model::Model, result: &StepResult, contour: Option<Field>, pick: Pick) -> Self {
+        let available = fields(model, result);
         let field = contour.filter(|f| available.contains(f)).or_else(|| available.first().copied()).unwrap_or(Field::Displacement);
         Self {
             step,
@@ -117,7 +119,7 @@ impl ModelApp {
         let visible = shown.filter(|v| v.step == step);
         let pick =
             visible.map(|v| crate::results::pick(v, &result, crate::results::frame(v, &result, self.now))).unwrap_or(Pick { mode: 1, frame: None });
-        let mut editor = Editor::new(step.clone(), &result, visible.and_then(|v| v.contour), pick);
+        let mut editor = Editor::new(step.clone(), &self.session.model, &result, visible.and_then(|v| v.contour), pick);
         if let Some(plot) = stored {
             editor.step = plot.step.clone();
             editor.field = plot.field;
@@ -159,7 +161,19 @@ impl ModelApp {
         let Some(hit) = plot.display.hit_element_face(origin, dir) else { return true };
         let Some(triangle) = plot.display.tris.get(hit.index) else { return true };
         let Some(weights) = barycentric(triangle.p, origin + dir * hit.t) else { return true };
-        let Some(point) = fieldcraft_engine::path::reference_surface_point(&self.session.model, triangle.element, triangle.nodes, weights) else {
+        let reference = if let Some(grid) = plot.result.grid().filter(|g| g.native.is_some()) {
+            let mut p = [0.; 3];
+            for (n, w) in triangle.nodes.into_iter().zip(weights) {
+                let Some(x) = grid.display.node_position(n) else { return true };
+                for (d, v) in [x.x, x.y, x.z].into_iter().enumerate() {
+                    p[d] += w * v;
+                }
+            }
+            Some(p)
+        } else {
+            fieldcraft_engine::path::reference_surface_point(&self.session.model, triangle.element, triangle.nodes, weights)
+        };
+        let Some(point) = reference else {
             return true;
         };
         if let Some(editor) = self.path_editor.as_mut() {
@@ -230,7 +244,7 @@ pub fn controls(app: &mut ModelApp, view: &crate::results::Plot, ui: &mut egui::
             kit::status_line(ui, "Result is stale; solve it again", kit::StatusTone::Error);
             return;
         };
-        let available = fields(result);
+        let available = fields(&app.session.model, result);
         if !available.contains(&editor.field) {
             editor.field = available.first().copied().unwrap_or(Field::Displacement);
         }
@@ -394,26 +408,31 @@ fn graph_range(lo: f64, hi: f64) -> (f64, [f64; 2]) {
 /// Axis limits and hover use all stored stations; drawing is bounded to at most
 /// 400 bins/four vertices per fully defined bin, retaining its extrema.
 fn graph(ui: &mut egui::Ui, distance: &[f64], values: &[Option<f64>], unit: &str, t: &Tokens) -> Option<usize> {
-    let finite: Vec<_> = values.iter().flatten().copied().filter(|v| v.is_finite()).collect();
-    if finite.is_empty() {
+    if !values.iter().flatten().any(|v| !v.is_nan()) {
         kit::status_line(ui, "No defined values along this path", kit::StatusTone::Dim);
         return None;
     }
+    let finite: Vec<_> = values.iter().flatten().copied().filter(|v| v.is_finite()).collect();
     let (outer, response) = ui.allocate_exact_size(vec2(ui.available_width(), 145.0), egui::Sense::click());
     let rect = Rect::from_min_max(outer.min + vec2(47.0, 4.0), outer.max - vec2(0.0, 19.0));
     let painter = ui.painter_at(outer);
     let k = solidcraft_theme::Tokens::get();
     let small = FontId::proportional(k.font_micro);
     painter.rect_filled(rect, k.radius_sm, t.field);
-    let lo = finite.iter().copied().fold(f64::INFINITY, f64::min);
-    let hi = finite.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let (lo, hi) = if finite.is_empty() {
+        (0.0, 1.0)
+    } else {
+        (finite.iter().copied().fold(f64::INFINITY, f64::min), finite.iter().copied().fold(f64::NEG_INFINITY, f64::max))
+    };
     let (magnitude, [low, high]) = graph_range(lo, hi);
     let total = distance.last().copied().unwrap_or(1.0).max(f64::MIN_POSITIVE);
     let at = |x: f64, y: f64| {
         pos2(rect.left() + (x / total) as f32 * rect.width(), rect.bottom() - ((y / magnitude - low) / (high - low)) as f32 * rect.height())
     };
-    for (y, label) in [(lo, Align2::RIGHT_BOTTOM), (hi, Align2::RIGHT_TOP)] {
-        painter.text(pos2(rect.left() - k.space_4, at(0.0, y).y), label, number(y), small.clone(), t.text_dim);
+    if !finite.is_empty() {
+        for (y, label) in [(lo, Align2::RIGHT_BOTTOM), (hi, Align2::RIGHT_TOP)] {
+            painter.text(pos2(rect.left() - k.space_4, at(0.0, y).y), label, number(y), small.clone(), t.text_dim);
+        }
     }
     painter.text(pos2(rect.left(), rect.bottom() + k.space_2), Align2::LEFT_TOP, "0", small.clone(), t.text_dim);
     painter.text(pos2(rect.right(), rect.bottom() + k.space_2), Align2::RIGHT_TOP, format!("s {} {unit}", number(total)), small, t.text_dim);
@@ -431,8 +450,11 @@ fn graph(ui: &mut egui::Ui, distance: &[f64], values: &[Option<f64>], unit: &str
             flush(&mut line);
             continue;
         };
-        if let (Some(x), Some(Some(y))) = (distance.get(i), values.get(i)) {
-            line.push(at(*x, *y));
+        match (distance.get(i), values.get(i)) {
+            (Some(x), Some(Some(y))) if y.is_finite() => line.push(at(*x, *y)),
+            // An infinite value (an unstressed point's factor of safety) is off the axis: a gap.
+            (_, Some(Some(_))) => flush(&mut line),
+            _ => {}
         }
     }
     flush(&mut line);
@@ -461,14 +483,16 @@ pub fn overlay(app: &mut ModelApp, painter: &egui::Painter, rect: Rect, t: &Toke
     let mut previous = None;
     for start in (0..path.xyz.len()).step_by(stride) {
         let end = (start + stride).min(path.xyz.len());
-        if path.elements.get(start..end).unwrap_or_default().iter().any(Option::is_none) {
+        let gap = match &path.native_offsets {
+            Some(u) => u[start..end].iter().any(Option::is_none),
+            None => path.elements[start..end].iter().any(Option::is_none),
+        };
+        if gap {
             previous = None;
             continue;
         }
         for i in [start, end.saturating_sub(1)] {
-            let at = path
-                .displayed_point(&app.session, i, &view.view.step, view.pick, factor)
-                .and_then(|p| crate::viewport::to_screen(app, Vec3::from(p)));
+            let at = path.station(&app.session, i, &view.view.step, view.pick, factor).and_then(|p| crate::viewport::to_screen(app, Vec3::from(p)));
             if let Some(at) = at.filter(|p| rect.contains(*p)) {
                 if let Some(before) = previous {
                     painter.line_segment([before, at], Stroke::new(2.0, t.accent));
@@ -484,7 +508,7 @@ pub fn overlay(app: &mut ModelApp, painter: &egui::Painter, rect: Rect, t: &Toke
     }
     if let Some(i) = selected
         && let Some(at) = path
-            .displayed_point(&app.session, i, &view.view.step, view.pick, factor)
+            .station(&app.session, i, &view.view.step, view.pick, factor)
             .and_then(|p| crate::viewport::to_screen(app, Vec3::from(p)))
             .filter(|p| rect.contains(*p))
     {
@@ -521,6 +545,36 @@ mod tests {
         editor.points = vec![[0.02, 0.005, 0.02], [0.08, 0.005, 0.02]];
         editor.samples = 17;
         editor.field = Field::StressXx;
+    }
+
+    /// The editor offers the fields `results.path` takes: the fatigue fields once the step has a
+    /// fatigue assessment and a material fatigue data, never the contact status.
+    #[test]
+    fn the_field_list_offers_the_fatigue_fields_of_an_assessed_step() {
+        let mut app = app();
+        let fatigue = [Field::FatigueLogLife, Field::FatigueDamage, Field::FatigueSafetyFactor];
+        let listed = |app: &ModelApp| fields(&app.session.model, app.session.result("Load").unwrap());
+        assert!(!listed(&app).iter().any(|f| fatigue.contains(f)));
+        app.session
+            .execute(
+                "model.material.fatigue",
+                &json!({"name": "Steel", "fatigue": {"curve": {"type": "basquin", "coefficient": 1000, "exponent": -0.1}, "endurance_limit": 50}}),
+            )
+            .unwrap();
+        app.session
+            .execute(
+                "model.fatigue.set",
+                &json!({"step": "Load", "loading": {"type": "stress_ratio", "ratio": -1}, "measure": "signed_von_mises", "mean_stress": "none"}),
+            )
+            .unwrap();
+        let with = listed(&app);
+        assert!(fatigue.iter().all(|f| with.contains(f)), "{with:?}");
+        assert!(!with.contains(&Field::ContactStatus));
+        // Each one samples through the command.
+        for f in fatigue {
+            let path = json!({"step": "Load", "field": f.id(), "points": [[20, 5, 10], [80, 5, 10]], "samples": 5});
+            app.session.execute("results.path", &path).unwrap();
+        }
     }
 
     #[test]

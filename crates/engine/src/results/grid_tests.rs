@@ -59,8 +59,11 @@ fn square(step: &str) -> GridResult {
         temperature: None,
         nonlinear: None,
         contacts: Vec::new(),
+        plastic_strain: Vec::new(),
     };
     GridResult {
+        native: None,
+        iga: false,
         design: DesignStamp::default(),
         bodies: vec!["Block".into()],
         result,

@@ -383,9 +383,13 @@ fn body(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, card: &Info) {
 
 /// The tuning fields command `id`'s form folds under Advanced (a mesher's and Midsurface's are
 /// their own): the check's fractions, the tessellation's tolerance and weld, the histogram's bins,
-/// a relaxation's reach and passes.
+/// a relaxation's reach and passes, and of a solve on a grid everything but what it solves, its
+/// cell size and its adaptive rounds.
 fn tuning(id: &str) -> &'static [&'static str] {
     match id {
+        crate::reply::GRID_SOLVE => {
+            &["degree", "basis", "refine", "settle", "gaps", "gap_levels", "solver", "tolerance", "at", "max_dofs", "max_factor_entries", "threads"]
+        }
         "geometry.check" => &["short_edge", "small_face", "sliver", "gap", "parallel_angle"],
         "mesh.surface.check" => &["tolerance", "weld", "weld_distance", "feature_angle"],
         "geometry.tessellate" => &["tolerance"],
@@ -569,7 +573,8 @@ fn form(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Rect, anchor:
         .width(FORM_WIDTH)
         .body_height(Some(bounds.height()))
         .actions(run_label.as_deref().unwrap_or(action_label(spec.id, editing)), "Cancel");
-    let heading = kit::FeatureOptions { icon: spec.id, title: &title, drag_key: "", moved: Vec2::ZERO, docked: anchor, apply_label: None };
+    let heading =
+        kit::FeatureOptions { icon: form_icon(spec.id, given), title: &title, drag_key: "", moved: Vec2::ZERO, docked: anchor, apply_label: None };
     let mut out = (false, kit::Action::None);
     let mut attempted = false;
     let shown = docked_card(&ctx, &card, egui::Id::unique(FORM), bounds, |ui| {
@@ -650,7 +655,7 @@ fn form(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Rect, anchor:
                         show_uncovered = clicks.show_uncovered;
                     }
                     if picks_shown && let Some(lines) = &picked_lines {
-                        clear_picks |= crate::set_form::picked_frame(ui, lines, "form:picked", None);
+                        clear_picks |= crate::set_form::picked_frame(ui, lines, "form:picked");
                     }
                     if size_line.is_some() {
                         rows_changed |= crate::mesher_form::order_row(ui, fields, &mut obj);
@@ -673,6 +678,7 @@ fn form(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Rect, anchor:
                         }
                     });
                     let cx = crate::form::Context {
+                        iga_issue: session.iga_source_issue(),
                         units: &units,
                         names: &|c| {
                             let mut names = session.names(c);
@@ -757,11 +763,17 @@ fn form(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Rect, anchor:
                     } else {
                         None
                     };
-                    if let Some(left_out) = folded
-                        && crate::mesher_form::advanced_fold(ui, form_id)
-                    {
-                        let cx = crate::form::Context { hidden: &left_out, ..cx };
-                        merge(&mut out, crate::form::show(ui, t, &cx, fields, &mut obj));
+                    if let Some(left_out) = folded {
+                        // The fold does not close over a field that holds something that is not a
+                        // value: Run waits for that field, so it has to show.
+                        let held = form_id.with("advanced_invalid");
+                        let keep_open = ui.data(|d| d.get_temp::<bool>(held)).unwrap_or(false);
+                        if crate::mesher_form::advanced_fold(ui, form_id, keep_open) {
+                            let cx = crate::form::Context { hidden: &left_out, ..cx };
+                            let under = crate::form::show(ui, t, &cx, fields, &mut obj);
+                            ui.data_mut(|d| d.insert_temp(held, under.invalid > 0));
+                            merge(&mut out, under);
+                        }
                     }
                     invalid = out.invalid;
                     create = out.create;
@@ -850,11 +862,11 @@ fn form(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Rect, anchor:
         }
     });
     let (closed, action) = out;
-    let waits = not_ready(running.as_deref(), invalid, &missing);
-    let ready = waits.is_none();
+    let ready = not_ready(running.as_deref(), invalid, &missing).is_none();
     if let Some(d) = app.dialog.as_mut() {
         d.attempted |= attempted;
-        d.drawn = Some((drawn_text, waits));
+        // The fields' readiness: a running job is read live ([`ModelApp::run_waits`]).
+        d.drawn = Some((drawn_text, not_ready(None, invalid, &missing)));
     }
     let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
     let cancel = closed || (action == kit::Action::Cancel && !(escape && escape_elsewhere));
@@ -922,7 +934,7 @@ fn form(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens, bounds: Rect, anchor:
 
 /// Why a form's Run is greyed: a `running` job, `invalid` fields that hold no value, or what is
 /// `missing`; `None` when it can run.
-fn not_ready(running: Option<&str>, invalid: usize, missing: &str) -> Option<String> {
+pub(crate) fn not_ready(running: Option<&str>, invalid: usize, missing: &str) -> Option<String> {
     match running {
         Some(job) => Some(format!("{job} is running: wait for it or cancel it")),
         None if invalid > 0 => Some(format!("{missing}\nA field holds something that is not a value").trim().to_string()),
@@ -1117,6 +1129,17 @@ fn words(v: &Value, depth: usize) -> String {
     }
 }
 
+/// The icon of form `command`'s header with `given` typed: a step form's follows the procedure
+/// chosen (#1586), every other form's is its command's.
+fn form_icon(command: &'static str, given: &serde_json::Map<String, Value>) -> &'static str {
+    match command {
+        "model.step.create" | "model.step.edit" => {
+            given.get("procedure").and_then(|p| p.get("type")).and_then(Value::as_str).map_or(command, fieldcraft_engine::catalogue::procedure_icon)
+        }
+        _ => command,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use egui::vec2;
@@ -1127,7 +1150,15 @@ mod tests {
     /// Every field a form folds under Advanced is one of its command's.
     #[test]
     fn folded_tuning_fields_are_the_commands() {
-        for id in ["geometry.check", "mesh.surface.check", "geometry.tessellate", "mesh.quality", "mesh.verify", "mesh.node.relax"] {
+        for id in [
+            "geometry.check",
+            "mesh.surface.check",
+            "geometry.tessellate",
+            "mesh.quality",
+            "mesh.verify",
+            "mesh.node.relax",
+            crate::reply::GRID_SOLVE,
+        ] {
             let fields = fieldcraft_engine::find_command(id).and_then(|c| c.form).unwrap_or_default();
             for key in tuning(id) {
                 assert!(fields.iter().any(|f| f.key == *key), "{id}: {key}");
@@ -1135,8 +1166,125 @@ mod tests {
         }
     }
 
-    /// One frame of a 1280 × 800 window with `events`.
-    fn frame(app: &mut ModelApp, ctx: &egui::Context, events: Vec<egui::Event>) {
+    /// The Advanced fold closes over fields that are values, and stays open over one that is not, so Run waits for a field that shows.
+    #[test]
+    fn the_advanced_fold_stays_open_over_a_field_that_is_not_a_value() {
+        const WAITS: &str = "A field holds something that is not a value";
+        let fields = fieldcraft_engine::find_command(crate::reply::GRID_SOLVE).and_then(|c| c.form).unwrap_or_default();
+        let under = fields.iter().find(|f| f.key == "max_dofs").map(|f| f.label).expect("a number under Advanced");
+        let ctx = egui::Context::default();
+        let mut app = ModelApp::new(crate::results::tests::hanging_block());
+        app.start(crate::reply::GRID_SOLVE).unwrap();
+        // The texts of a settled frame.
+        let texts = |app: &mut ModelApp| {
+            frame(app, &ctx, vec![]);
+            let shapes = frame(app, &ctx, vec![]);
+            crate::components::test_support::texts(&shapes.into_iter().map(|c| c.shape).collect::<Vec<_>>())
+        };
+        let fold = |app: &mut ModelApp| click(app, &ctx, solidcraft_ui_registry::rect_of("form:advanced").expect("the Advanced fold").center());
+        assert!(!texts(&mut app).iter().any(|t| t == under), "closed when the form opens");
+        fold(&mut app);
+        assert!(texts(&mut app).iter().any(|t| t == under), "a click opens it");
+        fold(&mut app);
+        assert!(!texts(&mut app).iter().any(|t| t == under), "a click closes it while its fields are values");
+        fold(&mut app);
+        // A letter typed into the number's box.
+        let opening = app.dialog.as_ref().map(|d| d.opening).expect("the form");
+        let field = egui::Id::unique(("fc_form", egui::Id::unique(("fc_form", crate::reply::GRID_SOLVE, opening)), "max_dofs"));
+        ctx.memory_mut(|m| m.request_focus(field));
+        frame(&mut app, &ctx, vec![]);
+        frame(&mut app, &ctx, vec![egui::Event::Text("x".into())]);
+        // What Run waits for, as the form drew it last.
+        let waits = |app: &ModelApp| app.dialog.as_ref().and_then(|d| d.drawn.as_ref()).and_then(|(_, waits)| waits.clone()).unwrap_or_default();
+        texts(&mut app);
+        assert!(waits(&app).contains(WAITS), "Run does not wait for the field: {:?}", waits(&app));
+        fold(&mut app);
+        assert!(texts(&mut app).iter().any(|t| t == under), "the fold closed over a field that is not a value");
+        assert!(waits(&app).contains(WAITS), "Run no longer waits: {:?}", waits(&app));
+    }
+
+    /// The grid solve's form shows what it solves, the cell size and the adaptive rounds, and the rest under Advanced.
+    #[test]
+    fn the_grid_form_folds_its_tuning() {
+        let fields = fieldcraft_engine::find_command(crate::reply::GRID_SOLVE).and_then(|c| c.form).unwrap_or_default();
+        let folded = tuning(crate::reply::GRID_SOLVE);
+        let shown: Vec<&str> = fields.iter().map(|f| f.key).filter(|k| !folded.contains(k)).collect();
+        assert_eq!(shown, ["step", "body", "bodies", "cell_size", "adapt"]);
+        let ctx = egui::Context::default();
+        let mut app = ModelApp::new(crate::results::tests::hanging_block());
+        app.start(crate::reply::GRID_SOLVE).unwrap();
+        // The texts of a settled frame: a row's label is painted as it is written in the form.
+        let labels = |app: &mut ModelApp| {
+            frame(app, &ctx, vec![]);
+            let shapes = frame(app, &ctx, vec![]);
+            crate::components::test_support::texts(&shapes.into_iter().map(|c| c.shape).collect::<Vec<_>>())
+        };
+        let closed = labels(&mut app);
+        let label = |key: &str| fields.iter().find(|f| f.key == key).map_or("", |f| f.label);
+        for key in &shown {
+            assert!(closed.iter().any(|t| t == label(key)), "{key} is not in the form: {closed:?}");
+        }
+        for key in folded {
+            assert!(!closed.iter().any(|t| t == label(key)), "{key} shows before Advanced is opened");
+        }
+        click(&mut app, &ctx, solidcraft_ui_registry::rect_of("form:advanced").expect("the Advanced fold").center());
+        let open = labels(&mut app);
+        // The points are a list with its own heading, so the rows with a label of their own are asked.
+        for key in folded.iter().filter(|k| **k != "at") {
+            assert!(open.iter().any(|t| t == label(key)), "{key} is not under Advanced: {open:?}");
+        }
+    }
+
+    /// Resting on the grid form's Cell size or on its help icon shows its picture; on Step, which has none, no picture.
+    #[test]
+    fn a_pictured_field_shows_its_picture_in_the_help() {
+        let ctx = egui::Context::default();
+        let mut app = ModelApp::new(crate::results::tests::hanging_block());
+        app.start(crate::reply::GRID_SOLVE).unwrap();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
+        let mut time = 0.0;
+        // The pointer moved to `to` and left there for three seconds, longer than a help waits to
+        // open; where each text of the last frame is.
+        let mut rest = |app: &mut ModelApp, to: Option<egui::Pos2>| {
+            let mut texts = Vec::new();
+            for moved in to.into_iter().map(|at| vec![egui::Event::PointerMoved(at)]).chain(std::iter::repeat_n(Vec::new(), 30)) {
+                time += 0.1;
+                let mut out =
+                    ctx.run_ui(egui::RawInput { screen_rect: Some(screen), time: Some(time), events: moved, ..Default::default() }, |ui| app.ui(ui));
+                out.textures_delta.clear();
+                let shapes: Vec<egui::Shape> = out.shapes.into_iter().map(|c| c.shape).collect();
+                texts = crate::components::test_support::flat(&shapes)
+                    .into_iter()
+                    .filter_map(|s| {
+                        if let egui::Shape::Text(t) = s {
+                            Some((t.galley.text().to_string(), t.galley.rect.translate(t.pos.to_vec2())))
+                        } else {
+                            None
+                        }
+                    })
+                    .collect::<Vec<(String, egui::Rect)>>();
+            }
+            texts
+        };
+        let texts = rest(&mut app, None);
+        let at = |label: &str| texts.iter().find(|(t, _)| t == label).map(|(_, p)| *p).unwrap_or_else(|| panic!("no {label} in {texts:?}"));
+        let pictures = || solidcraft_ui_registry::rects("form:picture:").into_iter().map(|(k, _)| k).collect::<Vec<_>>();
+        assert!(pictures().is_empty(), "no picture before a help opens: {:?}", pictures());
+        rest(&mut app, Some(at("Cell size").center()));
+        assert_eq!(pictures(), ["form:picture:grid.cell_size"]);
+        let picture = solidcraft_ui_registry::rect_of("form:picture:grid.cell_size").expect("the picture's room");
+        assert!(screen.contains_rect(picture) && picture.width() > 100.0, "{picture:?}");
+        rest(&mut app, Some(screen.center()));
+        assert!(pictures().is_empty(), "the help closes away from the row: {:?}", pictures());
+        // The help icon follows the label, in the middle of the room its marks take.
+        rest(&mut app, Some(at("Cell size").right_center() + egui::vec2(crate::fields::marks_width(false, true) / 2.0, 0.0)));
+        assert_eq!(pictures(), ["form:picture:grid.cell_size"], "on the help icon");
+        rest(&mut app, Some(at("Step").center()));
+        assert!(pictures().is_empty(), "Step's help is words alone: {:?}", pictures());
+    }
+
+    /// One frame of a 1280 × 800 window with `events`; what it draws.
+    fn frame(app: &mut ModelApp, ctx: &egui::Context, events: Vec<egui::Event>) -> Vec<egui::epaint::ClippedShape> {
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))),
             events,
@@ -1144,6 +1292,7 @@ mod tests {
         };
         let mut out = ctx.run_ui(raw, |ui| app.ui(ui));
         out.textures_delta.clear();
+        out.shapes
     }
 
     /// The command form is the kit's feature card: its header, its OK and Cancel in the footer
@@ -2070,5 +2219,15 @@ mod tests {
             solidcraft_ui_registry::rect_of("dialog:button::Switch `Load` to nonlinear static").is_none(),
             "the 1-click button clears once the step is nonlinear static"
         );
+    }
+
+    /// A step form's header shows its procedure's icon as it changes (#1586).
+    #[test]
+    fn a_step_forms_icon_follows_its_procedure() {
+        let of = |v: serde_json::Value| form_icon("model.step.create", v.as_object().unwrap());
+        assert_eq!(of(serde_json::json!({"procedure": {"type": "implicit_dynamic"}})), "model.step.implicit_dynamic");
+        assert_eq!(of(serde_json::json!({"procedure": {"type": "static"}})), "model.step.create");
+        assert_eq!(of(serde_json::json!({})), "model.step.create");
+        assert_eq!(form_icon("model.load.create", &serde_json::Map::new()), "model.load.create");
     }
 }

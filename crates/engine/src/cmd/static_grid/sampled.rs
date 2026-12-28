@@ -26,7 +26,7 @@ fn label(i: usize) -> Result<u32> {
 /// The sampled surface as the results display draws it: its triangles with their points'
 /// labels, every point as a node, and as feature lines the sides between two faces and the
 /// sides of one triangle only.
-pub(super) fn display<T>(sampled: &Sampled<T>) -> Result<DisplayMesh> {
+pub(in crate::cmd) fn display<T>(sampled: &Sampled<T>) -> Result<DisplayMesh> {
     // Every label fits once the largest does.
     label(sampled.points.len().max(sampled.triangles.len()))?;
     let labelled = |i: u32| GRID_LABELS + i;

@@ -89,6 +89,10 @@ pub const SET: &[Field] = &[
         .hint("element:edge, e.g. 1-20:3"),
 ];
 
+/// One load's load path in a nonlinear static step's `load_paths`: rows of step fraction (0 to 1)
+/// and load factor.
+const LOAD_PATH: Field = table("path", "Load path", D::None, &["fraction", "factor"], fieldcraft_model::MAX_LOAD_PATH_POINTS);
+
 const ELASTIC: Field = variants(
     "elastic",
     "Elasticity",
@@ -286,12 +290,62 @@ const PHASE_CHANGE: Field = group(
 .help("Melting and freezing: the latent heat released between the liquidus and the solidus. Needs a specific heat.");
 
 const STRENGTH_FIELDS: &[Field] = &[
-    positive("yield", "Yield strength", D::Stress).help("Initial yield strength used for the von Mises factor of safety.").req(),
-    positive("ultimate", "Ultimate tensile strength", D::Stress).help("Optional ultimate tensile strength."),
+    positive("yield", "Yield strength", D::Stress)
+        .help("Initial yield strength used for the von Mises factor of safety, and by fatigue for the Soderberg correction and the yield check.")
+        .req(),
+    positive("ultimate", "Ultimate tensile strength", D::Stress)
+        .help("Optional ultimate tensile strength; fatigue reads it for the Goodman and Gerber corrections and the static check of the peak stress."),
 ];
 
 pub const MATERIAL_STRENGTH: &[Field] =
     &[reference("name", "Material", C::Material).help("The material to change.").req(), STRENGTH_FIELDS[0], STRENGTH_FIELDS[1]];
+
+const FATIGUE: Field = group(
+    "fatigue",
+    "Fatigue (S-N)",
+    &[
+        variants(
+            "curve",
+            "S-N curve",
+            &[
+                variant(
+                    "basquin",
+                    "Basquin",
+                    &[
+                        above_zero("coefficient", "Fatigue strength coefficient σf′", D::Stress)
+                            .help("Basquin's σf′ in σa = σf′ (2N)^b: the amplitude at one reversal. From the material's own fully reversed tests.")
+                            .req(),
+                        above("exponent", "Fatigue strength exponent b", D::None, -1.0, 0.0)
+                            .help("Basquin's b, between -1 and 0 (metals about -0.05 to -0.15). The cycle form S = A N^b has A = σf′ 2^b.")
+                            .req(),
+                    ],
+                ),
+                variant(
+                    "table",
+                    "Table",
+                    &[rows_up_to(
+                        "points",
+                        "S-N points",
+                        &[
+                            positive("cycles", "Cycles to failure", D::None).help("The life N of the point, from 0.5 (one reversal).").req(),
+                            above_zero("amplitude", "Stress amplitude", D::Stress).help("The fully reversed stress amplitude at that life.").req(),
+                        ],
+                        fieldcraft_model::Fatigue::MAX_POINTS,
+                    )
+                    .help("2 to 64 points, cycles rising and amplitudes falling, joined by straight lines on log-log axes.")
+                    .req()],
+                ),
+            ],
+        )
+        .help("The stress amplitude a smooth specimen survives for N fully reversed cycles.")
+        .req(),
+        above_zero("endurance_limit", "Endurance limit", D::Stress)
+            .help("The fully reversed amplitude at and below which the life is infinite (the curve's knee). Without it the curve goes on falling.")
+            .hint("none: the curve goes on"),
+    ],
+)
+.help("Stress-life data for the fatigue post-processing of linear static results (model.fatigue.set). The strengths it needs are the material's own (Strength). Your own data: FieldCraft ships none.")
+.hint("fatigue post-processing only");
 
 /// What a material's optional groups are called in its form.
 const BEHAVIOUR: &str = "behaviour";
@@ -301,7 +355,7 @@ pub const MATERIAL: &[Field] = &[
     ELASTIC,
     group("strength", "Strength", STRENGTH_FIELDS).help("Explicit strengths for post-processing; separate from constitutive plasticity."),
     positive("density", "Density", D::Density)
-        .help("Mass per volume; needed for dynamics, frequencies and gravity. Steel ≈ 7850 kg/m³, aluminium ≈ 2700 kg/m³."),
+        .help("Mass per volume; needed for dynamics, frequencies and gravity. Steel ≈ 7850 kg/m³, aluminium ≈ 2700 kg/m³. Type a value with its unit (7850 kg/m³) to give it in another unit than the field's."),
     PLASTIC.adds(BEHAVIOUR),
     HYPERELASTIC.adds(BEHAVIOUR),
     DAMAGE.adds(BEHAVIOUR),
@@ -310,6 +364,7 @@ pub const MATERIAL: &[Field] = &[
     ELECTROMAGNETIC.adds(BEHAVIOUR),
     PVT.adds(BEHAVIOUR),
     PHASE_CHANGE.adds(BEHAVIOUR),
+    FATIGUE.adds(BEHAVIOUR),
     variants(
         "fluid",
         "Fluid",
@@ -384,6 +439,62 @@ pub const MATERIAL_SPECIFIC_VOLUME: &[Field] = &[
 ];
 
 pub const MATERIAL_PHASE_CHANGE: &[Field] = &[reference("name", "Material", C::Material).help("The material to change.").req(), PHASE_CHANGE.req()];
+pub const MATERIAL_FATIGUE: &[Field] = &[reference("name", "Material", C::Material).help("The material to change.").req(), FATIGUE.req()];
+
+const LOAD_FACTOR: Field = num("", "Load factor", D::None).help("A multiple of the step's load.");
+const COUNTING: &[(&str, &str)] = &[("repeated", "Repeated block"), ("once", "Once")];
+const STRESS_MEASURES: &[(&str, &str)] = &[("signed_von_mises", "Signed von Mises"), ("max_abs_principal", "Largest principal (signed)")];
+const MEAN_STRESS: &[(&str, &str)] =
+    &[("none", "None"), ("goodman", "Goodman"), ("gerber", "Gerber"), ("soderberg", "Soderberg"), ("swt", "Smith-Watson-Topper")];
+pub const FATIGUE_SET: &[Field] = &[
+    reference("step", "Step", C::Step).help("The linear static step whose stress field the repeated load scales.").req(),
+    variants(
+        "loading",
+        "Loading",
+        &[
+            variant(
+                "constant_amplitude",
+                "Constant amplitude",
+                &[
+                    num("max", "Largest load factor", D::None).help("The top of the cycle, as a multiple of the step's load.").req(),
+                    num("min", "Smallest load factor", D::None).help("The bottom of the cycle (−1 times max: fully reversed; 0: from zero).").req(),
+                ],
+            ),
+            variant(
+                "stress_ratio",
+                "Stress ratio",
+                &[
+                    range("ratio", "Stress ratio R", D::None, -1.0, 1.0).help("R = σmin/σmax: −1 fully reversed, 0 from zero, between 0 and 1 fluctuating.").req(),
+                    above_zero("scale", "Load scale", D::None).help("σmax as a multiple of the step's load.").def("1"),
+                ],
+            ),
+            variant(
+                "history",
+                "Load history",
+                &[
+                    list("factors", "Load factors", &LOAD_FACTOR, fieldcraft_model::fatigue::MAX_HISTORY)
+                        .help("One block of the loading as load factors in time order, rainflow counted.")
+                        .req(),
+                    choice("counting", "Counting", COUNTING)
+                        .help("Repeated: the block repeats and every cycle closes. Once: it happens once, and the ranges left at the end count as half cycles.")
+                        .def("\"repeated\""),
+                ],
+            ),
+        ],
+    )
+    .help("How the step's load repeats: proportional loading, every stress component following the same factor.")
+    .req(),
+    choice("measure", "Stress measure", STRESS_MEASURES)
+        .help("The scalar stress read at each node: von Mises signed as the largest principal stress (ductile metals), or that principal stress (brittle materials).")
+        .req(),
+    choice("mean_stress", "Mean stress correction", MEAN_STRESS)
+        .help("Corrects the amplitude for a tensile mean: Goodman and Gerber need the ultimate strength, Soderberg the yield strength, Smith-Watson-Topper (SWT) no strength. Goodman, Gerber and Soderberg give a compressive mean no correction; SWT reads the cycle through its largest stress.")
+        .req(),
+    above("stress_factor", "Stress factor", D::None, 0.0, 100.0)
+        .help("Multiplies the whole stress history, amplitude and mean alike (the result is linear in the load): a stress concentration the mesh does not hold, or 1/k for a surface or size factor k. One number for both; a fatigue notch factor is usually applied to the amplitude and, where the notch does not yield, the mean too. 1 leaves the stresses as solved.")
+        .def("1"),
+];
+pub const FATIGUE_DELETE: &[Field] = &[reference("step", "Step", C::Step).help("The step whose fatigue assessment is removed.").req()];
 pub const MATERIAL_DAMAGE: &[Field] = &[
     reference("name", "Material", C::Material).help("The material to change.").req(),
     DAMAGE.def(r#"{"type": "johnson_cook"}"#).hint("give damage, erosion or both"),
@@ -468,6 +579,15 @@ pub const SECTION_COMPUTE: &[Field] = &[
         .req(),
     int("max_elements", "Max elements", 4, 4_000_000).help("Cap on the elements of the finer mesh.").def("400000"),
 ];
+pub const BEAM_ORIENTATION: &[Field] = &[
+    int("element", "Element", 1, u32::MAX as i64).help("Beam element (beam2 or beam3) whose local-1 orientation vector is overridden.").req(),
+    xyz("orientation", "Orientation", D::None)
+        .help("Direction vector in the global frame for the profile's local-1 (width) axis.")
+        .req()
+        .def("[0, 0, 1]"),
+];
+pub const BEAM_ORIENTATION_CLEAR: &[Field] =
+    &[int("element", "Element", 1, u32::MAX as i64).help("Beam element whose per-element orientation override is cleared.").req()];
 
 pub const SECTION: &[Field] = &[
     NAME,
@@ -743,7 +863,7 @@ pub const BOUNDARY_CONDITION: &[Field] = &[
                 "Waveguide port",
                 &[
                     target("target", "Faces")
-                        .help("A set of element faces across a waveguide, in one coordinate plane and filling a rectangle: its TE₁₀ mode enters and leaves there (driven steps).")
+                        .help("A set of element faces across a waveguide, in one coordinate plane and filling a rectangle, whose TE₁₀ mode enters and leaves there, or across a coaxial line, a ring between two conductors, whose TEM mode does (driven steps).")
                         .req(),
                     int("port", "Port", 1, 64).help("The port's number in the S-matrix.").req().def("1"),
                 ],
@@ -975,6 +1095,25 @@ pub const LOAD: &[Field] = &[
             ),
             variant("temperature", "Temperature", &[TARGET, num("value", "Temperature", D::Temperature).help("The prescribed temperature.").req()]),
             variant(
+                "temperature_field",
+                "Temperature field",
+                &[
+                    TARGET,
+                    text("expression", "T(x, y, z)")
+                        .help("The temperature at each node as an expression of its coordinates: + - * / ^, parentheses, pi, sqrt, abs, exp, ln, log10, sin, cos, tan, asin, acos, atan, atan2, min, max, pow (angles in radians).")
+                        .hint("sqrt(x^2 + y^2) + z")
+                        .req(),
+                    text("length_unit", "Length unit")
+                        .help("The unit of x, y and z in the expression. Left empty: the length unit the numbers are typed in.")
+                        .hint("mm")
+                        .unit_of(Quantity::Length),
+                    text("temperature_unit", "Temperature unit")
+                        .help("The unit of the expression's value. Left empty: the temperature unit the numbers are typed in.")
+                        .hint("°C")
+                        .unit_of(Quantity::Temperature),
+                ],
+            ),
+            variant(
                 "dipole",
                 "Dipole",
                 &[
@@ -1061,6 +1200,30 @@ pub const AMPLITUDE: &[Field] = &[
     .help("Tabular points, a smooth step with no jump in rate or acceleration at its ends, or a Fourier series.")
     .req()
     .def("\"tabular\""),
+];
+
+const CSV_CHANNEL_NAMED: &[Field] = &[
+    text("column", "Column").req().help("The channel column header in the CSV file."),
+    text("name", "Amplitude").req().help("The amplitude name to create in the model."),
+];
+const CSV_CHANNEL_ITEM: Field =
+    name_or("channel", "Channel", &text("column", "Column").help("The channel column header in the CSV file."), "Named", CSV_CHANNEL_NAMED)
+        .help("A CSV column header, or {\"column\", \"name\"} to give the amplitude a different name.");
+
+pub const AMPLITUDE_IMPORT_CSV: &[Field] = &[
+    path("path", "CSV file", false).req().help("The CSV file holding a time column and one or more named channels."),
+    text("time", "Time column").hint("first column").help("Header name of the time column; uses the first column when empty."),
+    list("channels", "Channels", &CSV_CHANNEL_ITEM, fieldcraft_io::csv::MAX_COLUMNS)
+        .help("Channel columns to import; imports every column except time when empty."),
+    text("prefix", "Name prefix").help("Optional prefix added to each column-derived amplitude name."),
+    text("time_unit", "Time unit").hint("s").help("Time unit of the CSV's time column (such as s, ms, us, min). Defaults to seconds."),
+    choice("separator", "Separator", &[("auto", "Auto-detect"), (",", "Comma (,)"), (";", "Semicolon (;)"), ("tab", "Tab")])
+        .help("Column separator in the CSV file.")
+        .def("\"auto\""),
+    choice("decimal", "Decimal mark", &[("auto", "Auto-detect"), (".", "Dot (.)"), (",", "Comma (,)")])
+        .help("Decimal mark used for numbers in the CSV file.")
+        .def("\"auto\""),
+    flag("replace", "Replace existing").help("Replace existing amplitudes of the same name instead of failing.").def("false"),
 ];
 
 const EMISSIVITY: Field = above("emissivity", "Emissivity", D::None, 0.0, 1.0)
@@ -1230,7 +1393,7 @@ const FLUID_THERMAL: Field = group(
 .help("Heat carried by the flow: needs the material's conductivity and specific heat. Off for an isothermal flow.")
 .hint("isothermal when off");
 
-const AXIS: &[(&str, &str)] = &[("\"x\"", "X"), ("\"y\"", "Y"), ("\"z\"", "Z")];
+const AXIS: &[(&str, &str)] = &[("x", "X"), ("y", "Y"), ("z", "Z")];
 
 const RESISTANCE: &[Variant] = &[
     variant(
@@ -1273,7 +1436,7 @@ const FAN: &[Field] = &[
     xyz("max", "Box max", D::Length)
         .help("The fan's corner with the largest coordinates: usually one or a few cells thick along its direction.")
         .req(),
-    choice("direction", "Direction", &[("\"+x\"", "+X"), ("\"-x\"", "−X"), ("\"+y\"", "+Y"), ("\"-y\"", "−Y"), ("\"+z\"", "+Z"), ("\"-z\"", "−Z")])
+    choice("direction", "Direction", &[("+x", "+X"), ("-x", "−X"), ("+y", "+Y"), ("-y", "−Y"), ("+z", "+Z"), ("-z", "−Z")])
         .help("The direction the fan blows.")
         .req(),
     table("curve", "Fan curve", D::FanCurve, &["flow", "pressure rise"], fieldcraft_model::fluid_zones::MAX_CURVE_POINTS)
@@ -1538,6 +1701,7 @@ const PROCEDURE: Field = variants(
                     .help("Account for large displacements and rotations. Needed for buckling-like and large-deflection problems.")
                     .def("true"),
                 reference("continues_from", "Continues from", C::Step)
+                    .existing()
                     .help("An earlier nonlinear static step whose final displacements, stresses, plastic history and contact state this step starts from.")
                     .hint("undeformed when empty"),
                 range("initial_increment", "Initial increment", D::None, 0.0, 1.0)
@@ -1565,11 +1729,14 @@ const PROCEDURE: Field = variants(
                 table("load_path", "Load path", D::None, &["fraction", "factor"], fieldcraft_model::MAX_LOAD_PATH_POINTS)
                     .help("How the load factor varies through the step: rows of step fraction (0 to 1) and load factor; a linear ramp when empty.")
                     .hint("a ramp when empty"),
+                reference_map("load_paths", "Load paths per load", C::Load, &LOAD_PATH, fieldcraft_model::MAX_LOAD_PATHS).help(
+                    "A load path of its own for each load named (rows of step fraction and factor); the other loads follow the load path above. Use one or the other: a step with both is refused.",
+                ),
                 group(
                     "imperfection",
                     "Imperfection",
                     &[
-                        reference("step", "Buckling step", C::Step).help("The solved buckling step whose mode is used.").req(),
+                        reference("step", "Buckling step", C::Step).help("The solved buckling step whose mode is used.").req().existing(),
                         int("mode", "Mode", 1, 100_000).help("Which buckling mode, from 1.").req().def("1"),
                         num("scale", "Largest component", D::Length)
                             .help("The largest displacement of the scaled mode, e.g. 1 % of the thickness.")
@@ -1891,6 +2058,7 @@ const OUTPUT: Field = multi(
         ("\"reaction_force\"", "Reaction force"),
         ("\"stress\"", "Stress"),
         ("\"strain\"", "Strain"),
+        ("\"plastic_strain\"", "Plastic strain"),
         ("\"temperature\"", "Temperature"),
         ("\"heat_flux\"", "Heat flux"),
         ("\"magnetic_potential\"", "Magnetic potential"),
@@ -1903,16 +2071,56 @@ const STEP_BCS: Field =
     references("boundary_conditions", "Boundary conditions", C::BoundaryCondition).help("The boundary conditions active in the step.");
 const STEP_LOADS: Field = references("loads", "Loads", C::Load).help("The loads active in the step.");
 
+const IGA_GRADING: &[(&str, &str)] = &[
+    ("uniform", "Uniform"),
+    ("steps", "At loaded steps"),
+    ("clamps", "Clamp edges"),
+    ("reentrant", "Re-entrant edges"),
+    ("edges", "Clamps and re-entrant edges"),
+    ("native_uniform", "Native volumes · uniform"),
+    ("native_clamps", "Native volumes · clamp edges"),
+];
+
+const STEP_METHOD: Field = variants(
+    "method",
+    "Static solver",
+    &[
+        variant("mesh", "FEM · mesh", &[]),
+        variant(
+            "grid",
+            "Grid",
+            &[
+                above_zero("cell_size", "Cell size", D::Length).hint("automatic").help("The grid cell size."),
+                int("degree", "Degree", 1, GRID_DEGREES).def("3").help("The polynomial degree of the grid basis."),
+            ],
+        ),
+        variant(
+            "iga",
+            "IGA · spline volumes",
+            &[
+                above_zero("spacing", "Knot spacing", D::Length).hint("automatic").help("Spacing inside each volume."),
+                choice("resolve", "Grading", IGA_GRADING)
+                    .def("\"uniform\"")
+                    .help("Add knots at loaded shoulders, fully fixed boundaries or inside corners."),
+            ],
+        ),
+    ],
+)
+.help("Grid uses the design. IGA builds spline volumes from SolidCraft construction history. FEM uses a mesh.")
+.hint("FEM");
+
 pub const STEP_CREATE: &[Field] = &[
     NAME,
     PROCEDURE.req().def(r#"{"type": "static"}"#),
+    STEP_METHOD.def(r#"{"type":"mesh"}"#),
     OUTPUT,
     STEP_BCS,
     STEP_LOADS,
-    reference("before", "Insert before", C::Step).help("The step the new one goes before; last when empty.").hint("last"),
+    reference("before", "Insert before", C::Step).help("The step the new one goes before; last when empty.").hint("last").existing(),
 ];
 
-pub const STEP_EDIT: &[Field] = &[reference("name", "Step", C::Step).help("The step to change.").req(), PROCEDURE, OUTPUT, STEP_BCS, STEP_LOADS];
+pub const STEP_EDIT: &[Field] =
+    &[reference("name", "Step", C::Step).help("The step to change.").req(), PROCEDURE, STEP_METHOD, OUTPUT, STEP_BCS, STEP_LOADS];
 
 pub const STEP_ACTIVATE: &[Field] = &[
     reference("step", "Step", C::Step).help("The step to change.").req(),
@@ -2206,9 +2414,33 @@ const FEATURE_ANGLE: Field = range("feature_angle", "Feature angle", D::Degree, 
     .help("Edges where faces meet at more than this angle are kept as sharp features.")
     .hint("45");
 
+const INTERFACE_PAIR: &[Field] = &[
+    text("name", "Interface set").help("Name of the geometry set containing both sides. Several pairs may share this name.").req(),
+    group("a", "First CAD face", FACE_ROW).help("The face on the first material region.").req(),
+    group("b", "Second CAD face", FACE_ROW).help("The matching face on the neighboring material region.").req(),
+];
+
 pub const TET: &[Field] = &[
     BODY,
     BODIES,
+    variants(
+        "meshing",
+        "Body meshing",
+        &[
+            variant("automatic", "Automatic", &[rows_up_to("interfaces", "Named interfaces", INTERFACE_PAIR, super::tet_join::MAX_PAIRS)
+                .help("Optionally name pairs of entire faces. A set is created only when all its pairs match node for node.")]),
+            variant("independent", "Independent", &[]),
+            variant(
+                "together",
+                "Mesh together",
+                &[rows_up_to("interfaces", "Material interfaces", INTERFACE_PAIR, super::tet_join::MAX_PAIRS)
+                    .help("Select opposing planar faces with the same boundary. Each participating body is regenerated with linear tetrahedra.")
+                    .req()],
+            ),
+        ],
+    )
+    .help("Automatic mode tries to join touching faces and reports any that stay separate. Independent mode keeps bodies separate. Mesh together requires matching Tet4 faces or cancels the operation. Leave the body selection empty or list the paired bodies. The finer body target and local sizes apply on each interface. Exact and minimum divisions apply to straight rim edges.")
+    .def(r#"{"type":"automatic"}"#),
     positive("size", "Element size", D::Length)
         .help("Target element edge length. Several elements through the thinnest wall are needed for accurate stresses.")
         .hint("the global size, else 1/20 of the diagonal"),
@@ -2263,7 +2495,14 @@ macro_rules! hex_generate_fields {
             choice(
                 "method",
                 "Method",
-                &[("auto", "Automatic"), ("extrude", "Extrude"), ("sweep", "Sweep"), ("revolve", "Revolve"), ("mapped", "Mapped")],
+                &[
+                    ("auto", "Automatic"),
+                    ("extrude", "Extrude"),
+                    ("sweep", "Sweep"),
+                    ("revolve", "Revolve"),
+                    ("mapped", "Mapped"),
+                    ("decompose", "Decompose"),
+                ],
             )
             .help("How to build the hexes. Automatic tries, in order, an extrusion, a sweep, a revolution and a mapped block, and uses the first that fits.")
             .notes(HEX_METHOD_NOTES)
@@ -2305,6 +2544,7 @@ const HEX_METHOD_NOTES: &[(&str, &str)] = &[
     ("sweep", "Sweep: a source face carried to a target face through four-sided linking faces."),
     ("revolve", "Revolve: the body must be one cross-section turned around an axis."),
     ("mapped", "Mapped: either six sides with four edges each or a body bounded by one spherical face."),
+    ("decompose", "Decompose: automatic 3D multi-block decomposition for recognised crossing and boolean bodies."),
 ];
 
 pub const HEX_SWEEP: &[Field] = &[
@@ -2348,6 +2588,7 @@ const CELL_METHODS: &[(&str, &str)] = &[
     ("sweep", "Sweep"),
     ("revolve", "Revolve"),
     ("mapped", "Mapped"),
+    ("decompose", "Decompose"),
     ("tet", "Tet"),
 ];
 
@@ -2724,11 +2965,62 @@ pub const PLANAR: &[Field] = &[
     int("max_elements", "Max elements", 1, 4_000_000).help("Cap on the elements created."),
 ];
 
+/// Line Mesh sizes its elements by a length or by a count per curve, not both.
+const LINE_SIZING: &str = "Size by";
+const LINE_MEMBER: Field = text("", "Member").help("A member of the frame, by its body's name.").req();
+const LINE_EDGE: Field = text("", "Edge").help("An edge of the body, by its persistent name (geometry.bodies).").req();
+const LINE_CURVE: Field = text("", "Curve").help("A drawn curve of the sketch, by its id (l3, a1, or a 3D curve's id).").req();
+pub const LINE_GENERATE: &[Field] = &[
+    reference("sketch", "Sketch", C::Sketch)
+        .help("The sketch whose curves become members: its name, or F<id> as the feature graph names it.")
+        .hint("or a body's edges"),
+    non_empty_list("curves", "Curves", &LINE_CURVE, super::line_mesh::MAX_LINE_CURVES)
+        .help("The curves to mesh; construction geometry is never meshed.")
+        .hint("every drawn curve"),
+    reference("body", "Body", C::Body).help("A body whose edges become members, in place of a sketch.").hint("instead of a sketch"),
+    list("edges", "Edges", &LINE_EDGE, super::line_mesh::MAX_LINE_CURVES)
+        .help("The body's edges, by persistent name; its shell or solid mesh's nodes on them are shared."),
+    text("frame", "Frame member")
+        .help("A SolidCraft Frame Member feature whose members become beams, by name or F<id>, in place of a sketch.")
+        .hint("instead of a sketch"),
+    list("members", "Members", &LINE_MEMBER, super::line_mesh::MAX_LINE_CURVES)
+        .help("The frame's members to mesh, by body name.")
+        .hint("every member"),
+    reference("material", "Material", C::Material)
+        .help("With a frame: each member whose profile is a beam profile gets a section of this material, oriented as it was drawn. Left empty, a first mesh makes no sections and a remesh keeps the material of the sections the last run made.")
+        .hint("no sections, or the last run's"),
+    choice(
+        "kind",
+        "Element",
+        &[("beam2", "Beam (beam2)"), ("beam3", "Quadratic beam (beam3)"), ("rod2", "Rod (rod2)"), ("rod3", "Quadratic rod (rod3)")],
+    )
+    .help("Beams carry bending and torsion; rods (trusses) only axial force.")
+    .def("\"beam2\""),
+    above_zero("size", "Size", D::Length)
+        .help("Target element length along the curves.")
+        .hint("the global size, else 1/25 of the curves' diagonal")
+        .one_of(LINE_SIZING),
+    int("divisions", "Divisions", 1, super::line_mesh::MAX_LINE_DIVISIONS as i64)
+        .help("Elements per curve, or per piece of a curve between joints, in place of a size.")
+        .hint("from the size")
+        .one_of(LINE_SIZING),
+    int("max_elements", "Max elements", 1, fieldcraft_model::MAX_ELEMENTS as i64).help("Cap on the elements created.").hint("1000000"),
+];
+
 pub const SHELL: &[Field] = &[
     positive("size", "Element size", D::Length).help("Target element edge length.").hint("the global size, else 1/25 of the bodies' diagonal"),
     choice("kind", "Elements", &[("tri3", "Triangles (tri3)"), ("quad4", "Quadrilaterals (quad4)")])
-        .help("Quadrilaterals: the triangles remeshed at twice the size, recombined in pairs and split once.")
+        .help("The elements to make: triangles, or quadrilaterals as Quad method says.")
         .def("\"tri3\""),
+    choice("method", "Quad method", &[("fast", "Fast: recombine"), ("field", "Field-aligned (Instant Meshes)")])
+        .help("Quadrilaterals only. Fast: the triangles remeshed at twice the size, recombined in pairs and split once, so all quadrilaterals; with triangles allowed, recombined at the size without that split. Field-aligned: element rows follow the edges and continue across fillets and blends; needs triangles allowed.")
+        .def("\"fast\""),
+    flag("allow_triangles", "Allow triangles")
+        .help("Quadrilaterals only: keep the triangles that pair into no good quadrilateral (quad-dominant). The fast method then skips the final split into quadrilaterals; the field-aligned method needs it for now.")
+        .def("false"),
+    choice("backend", "Field backend", &[("cpu", "CPU"), ("gpu", "GPU")])
+        .help("Field-aligned only: where the fields are smoothed. CPU: the same mesh on every machine. GPU: the one FIELDCRAFT_GPU picks (refused when there is none), in single precision, so the mesh can differ by device; small levels stay on the CPU, so a small mesh may use no GPU. The mesh is checked on the CPU either way.")
+        .def("\"cpu\""),
     BODY,
     TOLERANCE.hint("size/20, at most 1e-3 of the diagonal; at most size/4"),
     range("corner_angle", "Corner angle", D::Degree, 1.0, 180.0)
@@ -2736,6 +3028,16 @@ pub const SHELL: &[Field] = &[
         .hint("30"),
     int("passes", "Passes", 1, fieldcraft_mesh::shell::MAX_PASSES as i64).help("Remeshing passes: split, collapse, flip and smooth.").hint("8"),
     int("max_elements", "Max elements", 1, super::shell::MAX_SHELL_ELEMENTS as i64).help("Cap on the elements created.").hint("1000000"),
+    int("order", "Element order", 1, 2).help("2: second-order elements (tri6, quad8), a node on the middle of every edge.").def("1"),
+    flag("project_midside", "Project mid-side nodes")
+        .help("Second order: put the mid-side nodes on the exact faces and edges (the geometry kernel's closest points), checking every element. Off: on their chords, no extra work.")
+        .def("false"),
+    flag("straighten", "Straighten folding nodes")
+        .help("With projected mid-side nodes: one that would fold an element stays on its chord; off, such a mesh is refused.")
+        .def("true"),
+    flag("project_corners", "Nodes on exact edges")
+        .help("Move the nodes along each edge from its tessellation onto the edge's exact curve (arcs, ellipses, splines), where no element would fold. Off: they follow the tessellation.")
+        .def("false"),
 ];
 
 pub const QUALITY: &[Field] = &[
@@ -2791,6 +3093,23 @@ pub const LABEL: &[Field] = &[int("label", "Label", 1, u32::MAX as i64).help("Th
 pub const MEMBER_CREATE: &[Field] = &[
     int("start", "Start node", 1, u32::MAX as i64).help("Existing node at the first end of the straight member.").req(),
     int("end", "End node", 1, u32::MAX as i64).help("Existing node at the second end of the straight member.").req(),
+    int("divisions", "Divisions", 1, fieldcraft_model::MAX_ELEMENTS as i64).help("Number of equal-length line elements to create.").req(),
+    choice("kind", "Element kind", &[("beam2", "Beam"), ("rod2", "Rod")])
+        .help("Beam for bending and axial stiffness; rod for axial stiffness.")
+        .req(),
+];
+pub const MEMBER_ARRAY: &[Field] = &[
+    reference("set", "Element set", C::Set).help("Element set of line elements to copy.").req(),
+    xyz("delta", "Delta", D::Length).help("Translation vector between consecutive copies.").req(),
+    int("count", "Copies", 1, fieldcraft_model::MAX_ELEMENTS as i64).help("Number of translated copies to create.").req(),
+];
+pub const MEMBER_SUBDIVIDE: &[Field] = &[
+    int("element", "Element", 1, u32::MAX as i64).help("Existing beam2 or rod2 element to subdivide.").req(),
+    int("divisions", "Divisions", 2, fieldcraft_model::MAX_ELEMENTS as i64).help("Number of equal-length line elements to replace it with.").req(),
+];
+pub const MEMBER_EXTRUDE: &[Field] = &[
+    int("node", "Start node", 1, u32::MAX as i64).help("Existing node to extrude from.").req(),
+    xyz("delta", "Delta", D::Length).help("Extrusion vector from the start node to the new end node.").req(),
     int("divisions", "Divisions", 1, fieldcraft_model::MAX_ELEMENTS as i64).help("Number of equal-length line elements to create.").req(),
     choice("kind", "Element kind", &[("beam2", "Beam"), ("rod2", "Rod")])
         .help("Beam for bending and axial stiffness; rod for axial stiffness.")
@@ -2991,6 +3310,9 @@ pub const SIZE_SET: &[Field] = &[
         ],
     )
     .help("A sphere to refine."),
+    range("growth", "Growth rate", D::None, 0.05, 2.0)
+        .help("How fast elements grow away from this region: the largest change of element size per unit length, so neighbouring elements differ by about 1 + rate (0.1: about 1.1 times, 0.5: about 1.5 times).")
+        .hint("the model's rate"),
 ];
 
 pub const SIZE_GLOBAL: &[Field] = &[positive("size", "Element size", D::Length)
@@ -3022,6 +3344,24 @@ pub const TAG: &[Field] = &[
     sides("faces", "Element faces", Side::Face).help("Element faces as element:face: 1-20:3, 25:1.").hint("element:face"),
     sides("edges", "Element edges", Side::Edge).help("Element edges as element:edge: 1-20:3, 25:1.").hint("element:edge"),
     labels("nodes", "Nodes", LabelOf::Node).help("Node labels."),
+];
+
+pub const MESH_ON: &[Field] = &[
+    rows(
+        "geometry",
+        "Geometry",
+        &[
+            reference("body", "Body", C::Body).help("A body of the open design.").req(),
+            topology("face", "Face", Side3::Face, "body").help("A persistent face name of the body; the whole body when empty."),
+            topology("edge", "Edge", Side3::Edge, "body").help("A persistent edge name of the body."),
+            topology("vertex", "Vertex", Side3::Vertex, "body").help("A persistent vertex name of the body."),
+        ],
+    )
+    .help("The bodies, faces, edges or vertices whose mesh to find.")
+    .req(),
+    choice("kind", "Find", &[("nodes", "Nodes"), ("elements", "Elements"), ("faces", "Element faces"), ("edges", "Element edges")])
+        .help("What to find on the geometry: its nodes, its elements (those filling it and those touching it by a face or edge), its element faces or its element edges.")
+        .req(),
 ];
 
 // ---- Geometry and files ----
@@ -3784,17 +4124,20 @@ pub const SOLVE_STATIC_GRID: &[Field] = &[
         .hint("every body with a section"),
     above_zero("cell_size", "Cell size", D::Length)
         .help("The size of the grid's cubic cells; a twentieth of the body's bounding-box diagonal when empty. Smaller cells resolve more and cost more.")
-        .hint("automatic"),
+        .hint("automatic")
+        .picture("grid.cell_size"),
     int("degree", "Degree", 1, GRID_DEGREES).help("The polynomial degree of the shape functions of every cell. A higher degree resolves more on the same cells.").def("3"),
     choice("basis", "Shape functions", &[("tensor", "Full"), ("trunk", "Reduced")])
         .help("Full: every product of the polynomials along the three axes. Reduced: those of total degree up to the degree only, with fewer unknowns a cell and less accuracy degree for degree.")
         .def("\"tensor\""),
     int("refine", "Refinement levels", 0, GRID_LEVELS)
         .help("How often a cell is halved where the surface in it is curved more tightly than its degree resolves: at fillets and holes.")
-        .def("1"),
+        .def("1")
+        .picture("grid.refine"),
     int("adapt", "Adaptive rounds", 0, GRID_LEVELS)
         .help("Rounds of solving, dividing the cells the solution is least resolved in, and solving again. Each round is a whole solve.")
-        .def("0"),
+        .def("0")
+        .picture("grid.adapt"),
     range("settle", "Settled within", D::None, 0.0, 1.0)
         .help("The adaptive rounds end once one changes the strain energy U by no more than this: √|ΔU/U|. At 0 every round runs but one that changes nothing.")
         .def("0"),
@@ -3809,11 +4152,50 @@ pub const SOLVE_STATIC_GRID: &[Field] = &[
         .def("\"auto\""),
     above_zero("tolerance", "Chordal tolerance", D::Length)
         .help("How far the triangles of the body's surface may lie from its curved faces. When empty, fine enough for the smallest cells: facets a fifth of them where the surface is curved as tightly as those cells resolve.")
-        .hint("automatic"),
+        .hint("automatic")
+        .picture("grid.tolerance"),
     points("at", "Points", D::Length, fieldcraft_fcm_step::MAX_AT).help("Points of the body at which the reply gives the displacement and the stress."),
     MAX_DOFS,
     MAX_FACTOR,
     THREADS,
+];
+pub const NATIVE_HEX: &[Field] = &[
+    above_zero("size", "Target element size", D::Length)
+        .help("Generate a conforming quadratic hex mesh using the design history. Independent of FEM seeds.")
+        .req(),
+    choice(
+        "resolve",
+        "Grading",
+        &[("uniform", "Uniform"), ("clamps", "Clamp edges"), ("reentrant", "Re-entrant edges"), ("edges", "Clamps and re-entrant edges")],
+    )
+    .def(r#""uniform""#),
+    reference("step", "Static step", C::Step)
+        .help("For clamp grading, use the fixed geometry faces on this step. Select a step when there are several."),
+    int("levels", "Edge levels", 1, 3)
+        .def("1")
+        .help("Each level quarters the nearest interval. Conformity propagates divisions across neighbours. Uniform ignores this value."),
+];
+pub const MESH_IGA: &[Field] = &[
+    reference("step", "Static step", C::Step).help("Use cubic IGA on this step. Solve builds the spans on the original geometry.").req(),
+    above_zero("spacing", "Knot spacing", D::Length)
+        .help("Target size of a cubic spline span. Smaller values add spans. Blank uses 1/24 of the body diagonal. FEM seeds are independent.")
+        .hint("automatic"),
+    choice("resolve", "Grading", IGA_GRADING)
+        .help("Use clamp edges on fully fixed faces, re-entrant edges at inside corners, or both. Loaded steps require horizontal pressure.")
+        .def(r#""uniform""#),
+];
+pub const SOLVE_STATIC_IGA: &[Field] = &[
+    STEP,
+    reference("body", "Body", C::Body).help("The body to solve; the only one when empty."),
+    above_zero("spacing", "Knot spacing", D::Length)
+        .help("The spacing of the spline knots inside each volume. Smaller spacings resolve more and cost more.")
+        .hint("automatic"),
+    choice("resolve", "Grading", IGA_GRADING).help("Grade near fixed faces or inside corners. Loaded steps require an upper cap.").def("\"uniform\""),
+    above_zero("tolerance", "Chordal tolerance", D::Length)
+        .help("How far the triangles the result is drawn on may lie from the body's curved faces.")
+        .hint("automatic"),
+    points("at", "Points", D::Length, fieldcraft_fcm_step::MAX_AT)
+        .help("Points of the body at which the reply gives the displacement and the stress."),
 ];
 pub const SOLVE_NONLINEAR: &[Field] = &[
     STEP,
@@ -3856,7 +4238,7 @@ pub const SOLVE_PSD: &[Field] = &[
     table("psd", "Base PSD", D::PsdCurve, &["frequency", "spectral density"], fieldcraft_solver::psd::MAX_PSD_POINTS)
         .req()
         .help("One-sided base-acceleration PSD table: ascending [frequency, spectral density] pairs in display units or with explicit units such as `G²/Hz`."),
-    choice("interpolation", "Interpolation", &[("\"log_log\"", "Log–log"), ("\"linear\"", "Linear")])
+    choice("interpolation", "Interpolation", &[("log_log", "Log–log"), ("linear", "Linear")])
         .help("Interpolation law between PSD breakpoints.")
         .def("\"log_log\""),
     int("max_modes", "Max modes", 1, 10_000).help("Optional cap on the number of modes from the frequency step to superpose."),
@@ -4003,7 +4385,7 @@ pub const SOLVE_PROBE: &[Field] = &[
         "Liquid front",
         &[
             choice("axis", "Axis", AXIS).help("The axis the front moves along.").def("\"x\""),
-            choice("end", "End", &[("\"max\"", "Upper (max)"), ("\"min\"", "Lower (min)")])
+            choice("end", "End", &[("max", "Upper (max)"), ("min", "Lower (min)")])
                 .help("Which end of the liquid's extent: its highest or lowest cell face along the axis.")
                 .def("\"max\""),
             points("at", "Arrival points", D::Length, 10_000).help("Points whose coordinate along the axis the front's arrival time is read at."),
@@ -4054,6 +4436,7 @@ const CONTOUR_FIELDS: &[(&str, &str)] = &[
     ("stress_xy", "Stress XY"),
     ("stress_xz", "Stress XZ"),
     ("stress_yz", "Stress YZ"),
+    ("equivalent_plastic_strain", "Equivalent plastic strain"),
     ("contact_pressure", "Contact pressure"),
     ("contact_gap", "Contact gap"),
     ("contact_status", "Contact status"),
@@ -4078,6 +4461,9 @@ const CONTOUR_FIELDS: &[(&str, &str)] = &[
     ("magnetic_field_x", "Magnetic field X"),
     ("magnetic_field_y", "Magnetic field Y"),
     ("magnetic_field_z", "Magnetic field Z"),
+    ("fatigue_log_life", "Fatigue life (log₁₀)"),
+    ("fatigue_damage", "Fatigue damage"),
+    ("fatigue_safety_factor", "Fatigue safety factor"),
     ("none", "None"),
 ];
 /// The nodal fields, without "none": what a path plot or an XY series reads.
@@ -4259,6 +4645,10 @@ pub const RESULTS_PATH: &[Field] = &[
     int("mode", "Mode", 1, 1_000_000).help("Frequency results only; empty means mode 1."),
     path("path", "CSV file", true).help("Optional distance,x,y,z,value CSV in display units; gaps have empty values."),
 ];
+pub const RESULTS_FATIGUE: &[Field] = &[
+    SOLVED,
+    reference("set", "Set", C::Set).help("Summarise over this set's nodes only (to leave out a support's singular stress, say).").hint("every node"),
+];
 pub const RESULTS_LINEARIZE: &[Field] = &[
     SOLVED,
     xyz("from", "From", D::Length)
@@ -4325,6 +4715,12 @@ const DRIVEN_STEP: Field =
 pub const RESULTS_SPARAMETERS: &[Field] = &[DRIVEN_STEP];
 pub const RESULTS_PORT_MODES: &[Field] = &[DRIVEN_STEP];
 pub const RESULTS_FAR_FIELD: &[Field] = &[DRIVEN_STEP];
+pub const IGA_FACES: &[Field] = &[
+    SOLVED,
+    text("face", "CAD face").help("A face name from this result. Leave empty for the full selection."),
+    int("region", "Region", 0, 1_000_000_000).help("One of the region IDs listed for the face."),
+    int("offset", "Offset", 0, 1_000_000_000).help("Read the next page of controls and span starts."),
+];
 pub const REACTIONS: &[Field] = &[
     SOLVED,
     references("sets", "Sets", C::Set)
@@ -4477,6 +4873,7 @@ mod tests {
 
     const STATE: &[&str] = &[
         "open a design first",
+        "has no fatigue assessment",
         "update checks are off",
         "`boundary_conditions` or `loads`",
         "give one of",
@@ -4563,8 +4960,22 @@ mod tests {
                     assert!(serde_json::from_str::<serde_json::Value>(d).is_ok(), "{}: {d}", f.key);
                 }
                 match f.kind {
+                    // A drop-down sends the option's own text: quotes would reach the command.
+                    Kind::Choice(options) | Kind::RefChoices(_, options) => {
+                        assert!(options.iter().all(|(v, _)| !v.contains('"')), "{}: {options:?}", f.key)
+                    }
                     Kind::Group(g) | Kind::Rows { fields: g, .. } | Kind::Either(g) => walk(g),
                     Kind::Variants { variants, .. } => variants.iter().for_each(|v| walk(v.fields)),
+                    Kind::NameOr { name, fields, .. } => {
+                        walk(std::slice::from_ref(name));
+                        walk(fields);
+                    }
+                    Kind::NameOrValue { name, value } => {
+                        walk(std::slice::from_ref(name));
+                        walk(std::slice::from_ref(value));
+                    }
+                    Kind::Seq(fields) => walk(fields),
+                    Kind::RefMap { item, .. } | Kind::List { item, .. } => walk(std::slice::from_ref(item)),
                     _ => {}
                 }
             }

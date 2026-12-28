@@ -12,7 +12,7 @@ use crate::describe::sig3;
 use crate::results::{components, count, number, with_unit};
 use crate::theme::Tokens;
 use crate::{ModelApp, Tab};
-use fieldcraft_engine::results::Quantity;
+use fieldcraft_engine::results::{Quantity, with_unit as titled};
 use fieldcraft_model::DisplaySystem;
 use solidcraft_ui_kit as kit;
 use solidcraft_ui_kit::BackingTooltipExt as _;
@@ -28,8 +28,21 @@ pub struct Reply {
 }
 
 /// The solvers whose reply is a step's summary ([`solve_summary`]).
-const SOLVES: [&str; 7] =
-    ["solve.static", "solve.nonlinear", "solve.heat", "solve.frequency", "solve.buckle", "solve.explicit", "solve.implicit_dynamic"];
+const SOLVES: [&str; 9] = [
+    "solve.static",
+    "solve.static.iga",
+    GRID_SOLVE,
+    "solve.nonlinear",
+    "solve.heat",
+    "solve.frequency",
+    "solve.buckle",
+    "solve.explicit",
+    "solve.implicit_dynamic",
+];
+
+/// The solve with no mesh. Its summary says where its peaks are, what it was solved on and, in
+/// its warnings, what the solver did other than what was asked.
+pub(crate) const GRID_SOLVE: &str = "solve.static.grid";
 
 /// Commands whose reply never offers "Run again": clearing meshes fails on the bodies it just cleared.
 pub const NO_RERUN: [&str; 1] = ["mesh.clear"];
@@ -113,6 +126,10 @@ pub fn known(command: &str, v: &Value, units: &DisplaySystem) -> Option<String> 
         "interaction.contact.find" => {
             Some(format!("{} among {}", plural(count("touching") as u64, "touching pair"), plural(v["parts"].as_u64().unwrap_or(0), "part")))
         }
+        "geometry.open" => crate::message::opened(v).map(|held| match import_headline(&import_notes(v)) {
+            Some(h) => format!("{held}; {}", h.trim_end_matches(" (details in the panel)")),
+            None => held,
+        }),
         "results.reactions" => serde_json::from_value::<Vec<f64>>(v["total"]["force"].clone())
             .ok()
             .map(|f| format!("total reaction force ({})", with_unit(components(&f, 0.0), unit(Quantity::Force, Some(units)).as_deref()))),
@@ -336,7 +353,14 @@ pub fn show(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens) {
                 value(ui, t, egui::Id::unique("fc_deck_read"), &reply.value, 0);
             }
             "model.check" => diagnostics(app, ui, &reply.value, &mut acts),
-            c if SOLVES.contains(&c) => solve_summary(ui, t, &reply.value, units),
+            // A reopened model's design brings the same notes as opening the design.
+            "geometry.open" | "file.open" => import_panel(ui, t, &reply.value),
+            c if SOLVES.contains(&c) => {
+                // Both mesh-free methods name faces.
+                let words = if c == GRID_SOLVE || c == "solve.static.iga" { app.face_words() } else { std::sync::Arc::default() };
+                let face = |body: &str, face: &str| words.get(&(body.to_string(), face.to_string())).cloned().unwrap_or_else(|| face.to_string());
+                solve_summary(ui, t, &reply.value, units, &face);
+            }
             "model.activity" => activity(ui, t, &reply.value),
             "geometry.bodies" => bodies(ui, t, &reply.value, app.session.units(), &mut acts),
             "mesh.quality" => quality(ui, t, &reply.value, app.session.units(), &mut acts),
@@ -361,6 +385,18 @@ pub fn show(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens) {
             Act::Rerun if reply.command == "deck.read" => {
                 app.open_form("deck.read", reply.params.clone());
                 app.submit_dialog();
+            }
+            // Opening a model again asks about unsaved changes, as any open does; opening a CAD
+            // file again runs in the background, with the parameters it was opened with.
+            Act::Rerun if reply.command == "file.open" => {
+                if let Some(path) = reply.params["path"].as_str() {
+                    app.open_model(path);
+                }
+            }
+            Act::Rerun if reply.command == "geometry.open" => {
+                if let Err(e) = app.start_job("geometry.open", reply.params.clone()) {
+                    app.set_status(e, true);
+                }
             }
             Act::Rerun => {
                 let _ = app.run(&reply.command, reply.params.clone());
@@ -398,6 +434,84 @@ pub fn show(app: &mut ModelApp, ui: &mut egui::Ui, t: &Tokens) {
                 let _ = app.make_step_nonlinear(&step);
             }
         }
+    }
+}
+
+/// One of a CAD file's import notes (`geometry.open`'s `import_notes`), as the app shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ImportNote {
+    pub text: String,
+    /// Something may be missing or wrong: look before meshing (else handled, nothing to do).
+    pub check: bool,
+    /// The reader's own lines behind it.
+    pub details: Vec<String>,
+}
+
+/// The import notes of a reply (none when it has none).
+pub(crate) fn import_notes(v: &Value) -> Vec<ImportNote> {
+    let strings = |x: &Value| x.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>();
+    v.get("import_notes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|n| {
+            Some(ImportNote { text: n.get("text")?.as_str()?.to_string(), check: n["level"] == "check", details: strings(&n["details"]) })
+        })
+        .collect()
+}
+
+/// What the status line says of a CAD file's import notes: how many, and whether any needs a
+/// look. `None` without notes.
+pub(crate) fn import_headline(notes: &[ImportNote]) -> Option<String> {
+    if notes.is_empty() {
+        return None;
+    }
+    let all = plural(notes.len() as u64, "note");
+    let check = notes.iter().filter(|n| n.check).count();
+    Some(if check == 0 {
+        format!("{all} on the file, nothing to act on (details in the panel)")
+    } else {
+        format!("{all} on the file, {check} to check before meshing (details in the panel)")
+    })
+}
+
+/// A CAD file's import notes: each in plain words, marked to check or handled, then the reader's
+/// own lines, folded.
+fn import_panel(ui: &mut egui::Ui, t: &Tokens, v: &Value) {
+    let notes = import_notes(v);
+    for (i, n) in notes.iter().enumerate() {
+        let status = if n.check { kit::CheckStatus::Warning } else { kit::CheckStatus::Ok };
+        kit::check_status_line(ui, &format!("fc_import_note:{i}"), &n.text, status);
+        ui.add_space(4.0);
+    }
+    // Warnings of the open that are not import notes (a changed linked file, a stale name).
+    for (i, text) in crate::message::other_warnings(v).into_iter().enumerate() {
+        kit::check_status_line(ui, &format!("fc_import_warning:{i}"), text, kit::CheckStatus::Warning);
+        ui.add_space(4.0);
+    }
+    let lines: Vec<&str> = notes.iter().flat_map(|n| n.details.iter().map(String::as_str)).collect();
+    if !lines.is_empty() {
+        kit::section_count(ui, "fc_import_reader", "What the file reader said", false, Some(lines.len()), |ui| {
+            for (i, line) in lines.iter().enumerate() {
+                kit::text(ui, line, kit::Text::Note(&format!("fc_import_reader:{i}")));
+            }
+        });
+    }
+    // The rest of the reply (design errors, renamed and stale names) as any reply's.
+    let rest: serde_json::Map<String, Value> = v
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(k, x)| {
+            !matches!(k.as_str(), "import_notes" | "warnings" | "name" | "bodies" | "model" | "related")
+                && !x.is_null()
+                && x.as_array().is_none_or(|a| !a.is_empty())
+                && x.as_object().is_none_or(|o| o.values().any(|y| y.as_array().is_none_or(|a| !a.is_empty())))
+        })
+        .map(|(k, x)| (k.clone(), x.clone()))
+        .collect();
+    if !rest.is_empty() {
+        value(ui, t, egui::Id::unique("fc_import_rest"), &Value::Object(rest), 1);
     }
 }
 
@@ -1043,16 +1157,29 @@ enum Row {
 
 /// A solve's summary: the step's peaks and totals with their units first, round-off as 0, rows
 /// that do not apply left out (a steady step's end time), counts with thousands separators;
-/// lists (modes, contacts) as tables, and the solver's internals folded under Details.
-fn solve_summary(ui: &mut egui::Ui, t: &Tokens, v: &Value, units: Option<&DisplaySystem>) {
+/// lists (modes, contacts) as tables, and the solver's internals folded under Details. A solve
+/// on a grid ([`GRID_SOLVE`]) says where its peaks are (`face` words a face of a body), what it
+/// was solved on, and lists its bodies, bonds and reactions ([`grid_tables`]).
+fn solve_summary(ui: &mut egui::Ui, t: &Tokens, v: &Value, units: Option<&DisplaySystem>, face: &dyn Fn(&str, &str) -> String) {
     let Some(m) = v.as_object() else { return value(ui, t, egui::Id::unique("fc_reply_solve"), v, 0) };
     let steady = m.get("frames").and_then(Value::as_u64).is_some_and(|n| n <= 1);
-    let rows: [(&str, &str, Row); 18] = [
+    // A grid solve of several bodies lists what is each body's own under `parts`, and names a
+    // face with its body.
+    let several = m.contains_key("parts");
+    let place = |body: &str, name: &str| {
+        let word = face(body, name);
+        if several { format!("{word} of {body}") } else { word }
+    };
+    let rows: [(&str, &str, Row); 34] = [
         ("step", "Step", Row::Text),
+        ("body", "Body", Row::Text),
+        ("material", "Material", Row::Text),
         ("max_displacement", "Max |U|", Row::Peak(Quantity::Length)),
         ("max_von_mises", "Max Mises", Row::Peak(Quantity::Pressure)),
         ("max_temperature", "Max T", Row::Peak(Quantity::Temperature)),
         ("min_temperature", "Min T", Row::Peak(Quantity::Temperature)),
+        ("highest_temperature", "Highest T reached", Row::Peak(Quantity::Temperature)),
+        ("lowest_temperature", "Lowest T reached", Row::Peak(Quantity::Temperature)),
         ("max_plastic_strain", "Max plastic strain", Row::Peak(Quantity::Dimensionless)),
         ("applied_total", "Applied force", Row::Vector(Quantity::Force)),
         ("reaction_total", "Reaction force", Row::Vector(Quantity::Force)),
@@ -1066,6 +1193,20 @@ fn solve_summary(ui: &mut egui::Ui, t: &Tokens, v: &Value, units: Option<&Displa
         ("dofs", "Degrees of freedom", Row::Count),
         ("elements", "Elements", Row::Count),
         ("frames", "Frames", Row::Count),
+        // A solve on a grid: what it was solved on, and the body's volume as the cells hold it
+        // beside the volume its surface encloses.
+        ("volumes", "Spline volumes", Row::Count),
+        ("spacing", "Knot spacing", Row::Number(Quantity::Length)),
+        ("resolve", "Grading", Row::Text),
+        ("cell_size", "Cell size", Row::Number(Quantity::Length)),
+        ("degree", "Degree", Row::Count),
+        ("refine", "Refinement levels", Row::Count),
+        ("adapt", "Adaptive rounds", Row::Count),
+        ("unknowns", "Unknowns", Row::Count),
+        ("solved_by", "Solved by", Row::Text),
+        ("volume", "Volume in the cells", Row::Number(Quantity::Volume)),
+        ("surface_volume", "Volume of the body", Row::Number(Quantity::Volume)),
+        ("strain_energy", "Strain energy", Row::Number(Quantity::Energy)),
     ];
     let mut shown: Vec<&str> = Vec::new();
     {
@@ -1091,10 +1232,20 @@ fn solve_summary(ui: &mut egui::Ui, t: &Tokens, v: &Value, units: Option<&Displa
             if let Some(text) = text {
                 kit::row(ui, label, |ui| kit::text(ui, &text, kit::Text::Cell));
             }
+            if matches!(row, Row::Peak(_)) {
+                // A face's name can be long: a value row wraps.
+                for (label, text) in peak_place(x, *key == "max_von_mises", units, &place) {
+                    kit::value_row(ui, label, &text);
+                }
+            }
         }
     }
     // Heat removed is the supplied flow with the other sign: one row says it.
     shown.push("heat_removed");
+    // One body is named in its row, several in their table.
+    if m.contains_key("body") || several {
+        shown.push("bodies");
+    }
     if let Some(modes) = m.get("modes").and_then(Value::as_array).filter(|a| !a.is_empty()) {
         shown.push("modes");
         kit::section_count(ui, "fc_reply_solve_modes", "Modes", true, Some(modes.len()), |ui| {
@@ -1113,6 +1264,7 @@ fn solve_summary(ui: &mut egui::Ui, t: &Tokens, v: &Value, units: Option<&Displa
             more(ui, t, modes.len());
         });
     }
+    grid_tables(ui, t, m, units, &place, &mut shown);
     if let Some(w) = m.get("warnings").and_then(Value::as_array) {
         shown.push("warnings");
         for (i, x) in w.iter().enumerate() {
@@ -1130,6 +1282,75 @@ fn solve_summary(ui: &mut egui::Ui, t: &Tokens, v: &Value, units: Option<&Displa
         kit::section(ui, "fc_reply_solve_details", "Details", false, |ui| {
             let rest = Value::Object(rest.into_iter().map(|(k, x)| (k, x.as_u64().map_or(x.clone(), |n| Value::String(count(n))))).collect());
             value(ui, t, egui::Id::unique("fc_reply_solve_details"), &rest, 1);
+        });
+    }
+}
+
+/// Where the peak `x` of a solve on a grid is, in rows under its own: the point, the face it is
+/// on (`place` words a face of a body) and, under a stress (`stress`), how much of its cell holds
+/// material: the stress of a cell that holds little is the least accurate. A mesh solve's peak is
+/// at a node, which its row names, and has none of these.
+fn peak_place(x: &Value, stress: bool, units: Option<&DisplaySystem>, place: &dyn Fn(&str, &str) -> String) -> Vec<(&'static str, String)> {
+    let Some(at) = x.get("at").and_then(|at| serde_json::from_value::<Vec<f64>>(at.clone()).ok()) else { return Vec::new() };
+    let mut rows = vec![("at", with_unit(components(&at, 0.0), unit(Quantity::Length, units).as_deref()))];
+    if let (Some(body), Some(name)) = (x["body"].as_str(), x["face"].as_str()) {
+        rows.push(("on", place(body, name)));
+    }
+    if stress && let Some(fraction) = x["fraction"].as_f64() {
+        rows.push(("cell filled", format!("{} %", number(100.0 * fraction))));
+    }
+    rows
+}
+
+/// A list of the reply as a counted section `title` that holds a table: a row of each of its
+/// first [`MAX_ROWS`] items, and how many more there are.
+fn list_table(ui: &mut egui::Ui, t: &Tokens, id: &str, title: &str, headings: &[&str], list: &[Value], row: impl Fn(&Value) -> Vec<String>) {
+    kit::section_count(ui, id, title, true, Some(list.len()), |ui| {
+        let rows: Vec<Vec<String>> = list.iter().take(MAX_ROWS).map(row).collect();
+        text_table(ui, id, headings, &rows);
+        more(ui, t, list.len());
+    });
+}
+
+/// The lists of a solve on a grid, each a table: the bodies with what each was solved on (of
+/// several: one body's are rows of the summary), the bonds that hold them to each other with the
+/// area each joins, and the force every supported face carries (`place` words a face of a body).
+/// What `parts` holds beyond its table (each body's cells, volumes and fallbacks) stays under
+/// Details.
+fn grid_tables(
+    ui: &mut egui::Ui,
+    t: &Tokens,
+    m: &Map<String, Value>,
+    units: Option<&DisplaySystem>,
+    place: &dyn Fn(&str, &str) -> String,
+    shown: &mut Vec<&str>,
+) {
+    let list = |key: &str| m.get(key).and_then(Value::as_array).filter(|a| !a.is_empty());
+    let text = |x: &Value| x.as_str().unwrap_or_default().to_string();
+    let real = |x: &Value| x.as_f64().map_or("—".into(), number);
+    let heading = |text: &str, q: Quantity| titled(text, unit(q, units).as_deref());
+    if let Some(parts) = list("parts") {
+        let size = heading("Cell size", Quantity::Length);
+        list_table(ui, t, "fc_reply_solve_bodies", "Bodies", &["Body", "Material", &size, "Unknowns"], parts, |x| {
+            vec![text(&x["body"]), text(&x["material"]), real(&x["cell_size"]), x["unknowns"].as_u64().map_or("—".into(), count)]
+        });
+    }
+    if let Some(bonds) = list("bonds") {
+        shown.push("bonds");
+        let area = heading("Area joined", Quantity::Area);
+        list_table(ui, t, "fc_reply_solve_bonds", "Bonds", &["Bond", &area], bonds, |x| vec![text(&x["name"]), real(&x["area"])]);
+    }
+    // Every reaction of a grid solve names the face that carries it.
+    if let Some(reactions) = list("reactions").filter(|a| a.iter().all(|x| x["face"].is_string())) {
+        shown.push("reactions");
+        // Round-off is read against the largest force of them all: a face that only slides
+        // carries what rounding leaves of the others.
+        let forces = |x: &Value| serde_json::from_value::<Vec<f64>>(x["force"].clone()).ok();
+        let largest = reactions.iter().filter_map(forces).flatten().map(f64::abs).filter(|c| c.is_finite()).fold(0.0, f64::max);
+        let force = heading("Force", Quantity::Force);
+        list_table(ui, t, "fc_reply_solve_reactions", "Reactions", &["Face", &force], reactions, |x| {
+            let on = place(x["body"].as_str().unwrap_or_default(), x["face"].as_str().unwrap_or_default());
+            vec![on, forces(x).map_or("—".into(), |f| components(&f, largest))]
         });
     }
 }
@@ -1552,6 +1773,139 @@ mod tests {
         assert_eq!(summary("any", &json!({"summary": "a\nb"})), "a b");
         assert_eq!(summary("any", &json!({})), "Nothing to report");
         assert!(summary("any", &json!({"summary": "x".repeat(500)})).chars().count() <= MAX_LINE + 1);
+    }
+
+    /// A grid solve's peak says where it is: the point, the face it is on, and under a stress how full its cell is.
+    #[test]
+    fn a_grid_solves_peak_says_where_it_is() {
+        let mm = DisplaySystem::new(fieldcraft_model::units::Preset::MmTonneS);
+        let peak = json!({"value": 213.4, "at": [12.5, 1e-14, 40.0], "body": "Bracket", "face": "F3:side", "fraction": 0.3725});
+        let place = |body: &str, face: &str| format!("{face} of {body}");
+        // Round-off in a coordinate is 0; a stress says how much of its cell holds material.
+        let rows = |stress| peak_place(&peak, stress, Some(&mm), &place);
+        let (at, on) = (("at", "12.50, 0, 40.00 mm".to_string()), ("on", "F3:side of Bracket".to_string()));
+        assert_eq!(rows(true), [at.clone(), on.clone(), ("cell filled", "37.25 %".into())]);
+        assert_eq!(rows(false), [at, on]);
+        // A mesh solve's peak is at a node: its row names it, and no row follows.
+        assert!(peak_place(&json!({"node": 17, "value": 0.05}), true, Some(&mm), &place).is_empty());
+    }
+
+    /// The reply shown in a panel high enough for all of it: every text it draws.
+    fn shown_texts(app: &mut ModelApp) -> Vec<String> {
+        let t = Tokens::get(false);
+        let ctx = egui::Context::default();
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.allocate_ui(vec2(320.0, 2000.0), |ui| show(app, ui, &t));
+            });
+            out.textures_delta.clear();
+            texts = crate::components::test_support::texts(&out.shapes.into_iter().map(|c| c.shape).collect::<Vec<_>>());
+        }
+        texts
+    }
+
+    /// A grid solve run from its form opens its summary beside the result, read from its reply.
+    #[test]
+    fn a_grid_solve_from_its_form_shows_its_summary() {
+        let mut app = ModelApp::new(crate::results::tests::hanging_block());
+        app.open_form(GRID_SOLVE, json!({"cell_size": 5, "degree": 2, "max_dofs": 4000}));
+        app.submit_dialog();
+        assert_eq!(app.reply.as_ref().map(|r| r.command.as_str()), Some(GRID_SOLVE), "the summary is open");
+        let ctx = egui::Context::default();
+        // In the window the result is on show, and the summary's card is above the results card. The cards
+        // take the heights of what they drew over a few frames; the summary's card gets what the results
+        // card leaves of the column, which in a window this high is room for its first rows.
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1600.0, 1000.0));
+        for _ in 0..8 {
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| app.ui(ui));
+            out.textures_delta.clear();
+        }
+        assert_eq!(app.ui.workspace, fieldcraft_engine::catalogue::Workspace::Results);
+        let card = app.layout.get("context:reply").copied().expect("the summary's card is open");
+        let row = solidcraft_ui_registry::rect_of("dialog:control:Material").expect("the summary is drawn in the window");
+        assert!(card.contains_rect(row), "{row:?} in {card:?}");
+        // Every row reads a key the command's reply has.
+        shown_texts(&mut app);
+        let rows = ["Step", "Body", "Material", "Max |U|", "Max Mises", "at", "on", "cell filled", "Applied force", "Reaction force"];
+        let grid = ["Cell size", "Degree", "Refinement levels", "Adaptive rounds", "Unknowns", "Solved by"];
+        let held = ["Volume in the cells", "Volume of the body", "Strain energy"];
+        for row in rows.iter().chain(&grid).chain(&held) {
+            assert!(solidcraft_ui_registry::rect_of(&format!("dialog:control:{row}")).is_some(), "{row}");
+        }
+        let drawn: Vec<String> = solidcraft_ui_registry::rects("").into_iter().map(|(name, _)| name).collect();
+        assert!(drawn.iter().any(|name| name.contains("fc_reply_solve_reactions")), "{drawn:?}");
+    }
+
+    /// A grid solve of several bodies lists them, their bonds and the reactions by body.
+    #[test]
+    fn a_grid_solve_of_several_bodies_lists_them_and_their_bonds() {
+        let mut app = ModelApp::new(fieldcraft_engine::Session::default());
+        let value = json!({
+            "step": "Load",
+            "bodies": ["Base", "Cap"],
+            "unknowns": 66495,
+            "parts": [
+                {"body": "Base", "material": "Steel", "cell_size": 11.4, "unknowns": 7068},
+                {"body": "Cap", "material": "Bronze", "cell_size": 2.3, "unknowns": 59427},
+            ],
+            "bonds": [{"name": "Base-Cap", "area": 187.4}],
+            "reactions": [{"body": "Base", "face": "F1:bottom", "force": [-200.0, 0.0, 500.0]}],
+            "warnings": [],
+        });
+        app.reply =
+            Some(Reply { command: GRID_SOLVE.into(), label: "Solve Static Step on a Grid".into(), params: json!({}), value, can_rerun: false });
+        let texts = shown_texts(&mut app);
+        let drawn: Vec<String> = solidcraft_ui_registry::rects("").into_iter().map(|(name, _)| name).collect();
+        for table in ["fc_reply_solve_bodies", "fc_reply_solve_bonds", "fc_reply_solve_reactions"] {
+            assert!(drawn.iter().any(|name| name.contains(table)), "{table} is not drawn: {drawn:?}");
+        }
+        // Of several bodies a face is named with its body: no design is open, so by its own name.
+        assert!(texts.iter().any(|text| text == "F1:bottom of Base"), "{texts:?}");
+        // The names are in the Bodies table, and no row repeats them.
+        assert!(solidcraft_ui_registry::rect_of("dialog:control:Body").is_none(), "{drawn:?}");
+    }
+
+    /// A change of the default units closes a kept summary, whose numbers are in the units before, and reads a live reply again.
+    #[test]
+    fn a_kept_reply_follows_a_change_of_the_default_units() {
+        use fieldcraft_model::units::{DisplaySystem, Preset};
+        let mut app = ModelApp::new(fieldcraft_engine::Session::default());
+        let kept = |command: &str| Reply {
+            command: command.into(),
+            label: String::new(),
+            params: json!({}),
+            value: json!({"kept": true}),
+            can_rerun: false,
+        };
+        let other =
+            |app: &ModelApp| Preset::ALL.into_iter().map(DisplaySystem::new).find(|units| units != app.session.units()).expect("another preset");
+        app.reply = Some(kept(GRID_SOLVE));
+        // The units it is shown in already: nothing changes, and it stays.
+        app.set_default_units(app.session.units().clone());
+        assert_eq!(app.reply, Some(kept(GRID_SOLVE)));
+        app.set_default_units(other(&app));
+        assert_eq!(app.reply, None, "a summary kept with the labels of other units");
+        // A reply that reads the model is read again, so its numbers are in the new units.
+        assert!(LIVE.contains(&"model.check"));
+        app.reply = Some(kept("model.check"));
+        app.set_default_units(other(&app));
+        let read = app.reply.as_ref().map(|r| (r.command.as_str(), r.value.get("kept").is_some()));
+        assert_eq!(read, Some(("model.check", false)), "the check was not read again");
+    }
+
+    /// A CAD file's import notes are counted on the status line, never quoted there (#1480).
+    #[test]
+    fn import_notes_are_counted_and_say_whether_to_act() {
+        let note = |level: &str| json!({"level": level, "text": format!("a {level} note"), "solids": [], "details": ["raw"]});
+        let handled = json!({"bodies": ["A", "B"], "import_notes": [note("info"), note("info")]});
+        assert_eq!(import_headline(&import_notes(&handled)).unwrap(), "2 notes on the file, nothing to act on (details in the panel)");
+        assert_eq!(summary("geometry.open", &handled), "2 bodies; 2 notes on the file, nothing to act on");
+        let check = json!({"bodies": ["A"], "import_notes": [note("check"), note("info")]});
+        assert_eq!(import_headline(&import_notes(&check)).unwrap(), "2 notes on the file, 1 to check before meshing (details in the panel)");
+        assert!(import_notes(&check)[0].check && !import_notes(&check)[1].check);
+        assert_eq!(import_headline(&import_notes(&json!({"bodies": ["A"]}))), None);
+        assert_eq!(summary("geometry.open", &json!({"bodies": ["A"], "import_notes": []})), "1 body");
     }
 
     #[test]

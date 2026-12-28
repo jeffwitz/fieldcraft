@@ -121,7 +121,7 @@ pub struct StageState {
 impl Session {
     /// The setup checklist for the current model (one model check).
     pub fn progress(&self) -> Vec<StageState> {
-        let first_error = self.model.check().into_iter().find(|d| d.severity == Severity::Error);
+        let first_error = self.setup_diagnostics().into_iter().find(|d| d.severity == Severity::Error);
         self.progress_given(first_error.map(|d| d.to_string()))
     }
 
@@ -131,6 +131,7 @@ impl Session {
         let analysable = Requirement::Analysable.met(self);
         // Models without elements (point masses, fluid domains) need no material or section.
         let elementless = analysable && m.elements().is_empty();
+        let direct = !m.steps().is_empty() && m.steps().iter().all(|step| !step.method.is_mesh());
         let modal_only = !m.steps().is_empty() && m.steps().iter().all(|st| matches!(st.procedure, Procedure::Frequency { .. }));
         // Transient dynamics may leave a body free and unloaded (a drop, a flight onto a wall: initial
         // velocities drive it): no support or load needed.
@@ -145,6 +146,7 @@ impl Session {
                 let done = r.met(self) || (stage == Stage::Geometry && analysable);
                 let optional = match stage {
                     Stage::Prepare => true,
+                    Stage::Mesh => direct,
                     Stage::Material | Stage::Section => elementless,
                     Stage::BoundaryConditions => dynamic_only,
                     Stage::Loads => modal_only || driven || dynamic_only,

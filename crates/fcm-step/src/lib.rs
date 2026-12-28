@@ -87,17 +87,18 @@ pub fn step<'a>(model: &'a Model, name: Option<&str>) -> Result<&'a Step> {
 
 /// What the model holds that the grid would leave out: it joins bodies by bonds alone.
 fn refuse_interactions(model: &Model) -> Result<()> {
-    let kinds: [(&str, Vec<&str>); 5] = [
+    let kinds: [(&str, Vec<&str>); 6] = [
         ("contact", model.contacts().keys().map(String::as_str).collect()),
         ("tie", model.ties().keys().map(String::as_str).collect()),
         ("coupling", model.couplings().keys().map(String::as_str).collect()),
         ("point mass", model.masses().keys().map(String::as_str).collect()),
         ("spring", model.springs().keys().map(String::as_str).collect()),
+        ("cyclic symmetry", model.cyclic_symmetries().keys().map(String::as_str).collect()),
     ];
     for (what, names) in kinds {
         if !names.is_empty() {
             return Err(Error::Refused(format!(
-                "the model has {what} {}: the grid joins bodies by bonds alone, without contacts, ties, couplings, point masses or springs (solve.static solves them on a mesh)",
+                "the model has {what} {}: the grid joins bodies by bonds alone, without contacts, ties, couplings, point masses, springs or cyclic symmetry (solve.static solves them on a mesh)",
                 listed(names.into_iter())
             )));
         }
@@ -251,14 +252,20 @@ impl Part {
         self.faces.get(tag as usize).map(|f| f.name.clone()).unwrap_or_else(|| format!("face {tag}"))
     }
 
-    fn area(&self, face: u32) -> (f64, [f64; 3]) {
+    /// The outward normal of a plane face.
+    pub fn plane_normal(&self, face: u32) -> Option<[f64; 3]> {
+        self.faces.get(face as usize)?.plane_normal
+    }
+
+    /// A face's area, and the sum of its triangles' area vectors.
+    pub fn area(&self, face: u32) -> (f64, [f64; 3]) {
         self.areas.get(&face).copied().unwrap_or((0.0, [0.0; 3]))
     }
 
     /// The faces `faces` selects that lie on a round surface, with that surface, as the solver
     /// takes them ([`fieldcraft_fcm::Part::curved`]). A face the triangulation has none of is
     /// left out: the solver knows no such face.
-    fn curved(&self, faces: impl Fn(u32) -> bool) -> Vec<(u32, Curved)> {
+    pub fn curved(&self, faces: impl Fn(u32) -> bool) -> Vec<(u32, Curved)> {
         (0u32..)
             .zip(&self.faces)
             .filter(|(tag, _)| faces(*tag) && self.areas.contains_key(tag))
@@ -354,7 +361,17 @@ type Held<'a> = [Option<(f64, &'a str)>; 3];
 /// The step's boundary conditions as supports of faces, one per face, for each part in order.
 /// One body is to be held by some; of several, a body that only bonds hold has none, and the
 /// solver refuses a body that nothing holds.
-fn supports(model: &Model, parts: &[&Part], step: &Step, warnings: &mut Vec<String>) -> Result<Vec<Vec<Support>>> {
+pub fn supports(model: &Model, parts: &[&Part], step: &Step, warnings: &mut Vec<String>) -> Result<Vec<Vec<Support>>> {
+    face_supports(model, parts, step, warnings, false)
+}
+
+/// IGA uses the same face selection and component merging as the grid.
+/// Only translations are defined and symmetry needs an actual symmetry face.
+pub fn iga_supports(model: &Model, parts: &[&Part], step: &Step, warnings: &mut Vec<String>) -> Result<Vec<Vec<Support>>> {
+    face_supports(model, parts, step, warnings, true)
+}
+
+fn face_supports(model: &Model, parts: &[&Part], step: &Step, warnings: &mut Vec<String>, iga: bool) -> Result<Vec<Vec<Support>>> {
     let mut held: BTreeMap<(usize, u32), Held> = BTreeMap::new();
     for name in &step.boundary_conditions {
         let what = format!("boundary condition `{}`", short(name));
@@ -366,6 +383,9 @@ fn supports(model: &Model, parts: &[&Part], step: &Step, warnings: &mut Vec<Stri
             BoundaryCondition::Fixed { .. } => Some(vec![(0, 0.0), (1, 0.0), (2, 0.0)]),
             BoundaryCondition::Displacement { values, .. } => {
                 if values.iter().skip(3).any(Option::is_some) {
+                    if iga {
+                        return Err(Error::Refused(format!("{what}: IGA has only translations. Remove the prescribed rotations")));
+                    }
                     warnings.push(format!("{what}: its rotations are left out (a solid has none)"));
                 }
                 let translations: Vec<(usize, f64)> = values.iter().take(3).enumerate().filter_map(|(k, v)| v.map(|v| (k, v))).collect();
@@ -392,6 +412,12 @@ fn supports(model: &Model, parts: &[&Part], step: &Step, warnings: &mut Vec<Stri
         let on = faces_of(model, parts, target_set(bc.target(), &what)?, &what)?;
         for (index, face) in on.iter().enumerate().flat_map(|(index, faces)| faces.iter().map(move |face| (index, *face))) {
             let Some(part) = parts.get(index) else { continue };
+            if iga
+                && let BoundaryCondition::Symmetry { plane, .. } = bc
+                && part.normal_axis(face) != plane.axis()
+            {
+                return Err(Error::Refused(format!("{what}: symmetry axis does not match face `{}`", short(&part.face_name(face)))));
+            }
             let on_face = match &components {
                 Some(all) => all.clone(),
                 None => match part.normal_axis(face) {
@@ -458,7 +484,7 @@ fn face_areas(surface: &BoundarySurface) -> BTreeMap<u32, (f64, [f64; 3])> {
 
 /// The step's loads as the solver's, for each body in order: one per loaded face, and one for
 /// gravity; a gravity on a set of bodies none of which is solved is said in `warnings`.
-fn loads(model: &Model, bodies: &[Body], step: &Step, warnings: &mut Vec<String>) -> Result<Vec<Vec<GridLoad>>> {
+pub fn loads(model: &Model, bodies: &[Body], step: &Step, warnings: &mut Vec<String>) -> Result<Vec<Vec<GridLoad>>> {
     let parts: Vec<&Part> = bodies.iter().map(|body| body.part).collect();
     let parts = parts.as_slice();
     let mut out: Vec<Vec<GridLoad>> = parts.iter().map(|_| Vec::new()).collect();
@@ -1039,6 +1065,28 @@ pub fn solve(problem: &Problem, mut warnings: Vec<String>) -> Result<Solved> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A sector would be solved as the whole part: the grid has no cuts to tie.
+    #[test]
+    fn a_sector_of_a_cyclic_part_is_refused() {
+        let mut m = Model::default();
+        for (set, node) in [("low", 1), ("high", 2)] {
+            m.add_set(set, fieldcraft_model::Set { nodes: vec![node], ..Default::default() }).unwrap();
+        }
+        m.add_step(Step::new("Load", Procedure::Static {}), None).unwrap();
+        assert!(step(&m, None).is_ok());
+        let sector = fieldcraft_model::CyclicSymmetry {
+            axis_origin: [0.0; 3],
+            axis_direction: [0.0, 0.0, 1.0],
+            sectors: 6,
+            low: "low".into(),
+            high: "high".into(),
+            tolerance: None,
+        };
+        m.add_cyclic_symmetry("cyc", sector).unwrap();
+        let e = step(&m, None).unwrap_err().to_string();
+        assert!(e.contains("cyclic symmetry") && e.contains("`cyc`"), "{e}");
+    }
 
     /// The numbers after a word are read, each once.
     #[test]

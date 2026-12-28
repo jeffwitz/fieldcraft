@@ -1863,6 +1863,9 @@ pub enum OutputVariable {
     ReactionForce,
     Stress,
     Strain,
+    /// The equivalent plastic strain of plastic materials: at the integration points and
+    /// averaged at the nodes, per frame of a nonlinear static step.
+    PlasticStrain,
     /// Nodal temperatures (heat transfer).
     Temperature,
     /// Heat flux at the integration points (heat transfer).
@@ -1887,6 +1890,7 @@ impl OutputVariable {
             OutputVariable::ReactionForce => "reaction_force",
             OutputVariable::Stress => "stress",
             OutputVariable::Strain => "strain",
+            OutputVariable::PlasticStrain => "plastic_strain",
             OutputVariable::Temperature => "temperature",
             OutputVariable::HeatFlux => "heat_flux",
             OutputVariable::ElectricField => "electric_field",
@@ -1903,6 +1907,8 @@ impl OutputVariable {
             // A harmonic step keeps the complex displacements only.
             OutputVariable::ReactionForce | OutputVariable::Stress | OutputVariable::Strain if matches!(procedure, Procedure::Harmonic(_)) => false,
             OutputVariable::MagneticPotential | OutputVariable::MagneticField => procedure.is_magnetostatic(),
+            // Plastic materials act in nonlinear static and explicit steps only.
+            OutputVariable::PlasticStrain => matches!(procedure, Procedure::NonlinearStatic(_) | Procedure::ExplicitDynamic(_)),
             _ => procedure.is_structural(),
         }
     }
@@ -1913,12 +1919,77 @@ impl OutputVariable {
     }
 }
 
+/// Spatial method for a linear static analysis. Lengths are stored in SI.
+/// The default is omitted to preserve the hashes of existing FEM steps.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum StaticMethod {
+    #[default]
+    Mesh,
+    Grid {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cell_size: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        degree: Option<usize>,
+    },
+    Iga {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        spacing: Option<f64>,
+        #[serde(default)]
+        resolve: Grading,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Grading {
+    #[default]
+    Uniform,
+    Steps,
+    Clamps,
+    Reentrant,
+    Edges,
+    /// Opt in to tensor parents even on a sharp design. Preserve older steps.
+    NativeUniform,
+    NativeClamps,
+}
+
+impl StaticMethod {
+    pub fn is_mesh(&self) -> bool {
+        matches!(self, Self::Mesh)
+    }
+    fn check(&self, procedure: &Procedure) -> Result<()> {
+        if self.is_mesh() {
+            return Ok(());
+        }
+        if !matches!(procedure, Procedure::Static {}) {
+            return Err(Error::Invalid("grid and IGA require a linear static step".into()));
+        }
+        let length = match self {
+            Self::Mesh => None,
+            Self::Grid { cell_size, degree } => {
+                if degree == &Some(0) {
+                    return Err(Error::Invalid("expected a positive grid degree".into()));
+                }
+                *cell_size
+            }
+            Self::Iga { spacing, .. } => *spacing,
+        };
+        if length.is_some_and(|x| !x.is_finite() || x <= 0.) {
+            return Err(Error::Invalid("expected a positive finite spacing".into()));
+        }
+        Ok(())
+    }
+}
+
 /// An analysis step.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Step {
     pub name: String,
     pub procedure: Procedure,
+    #[serde(default, skip_serializing_if = "StaticMethod::is_mesh")]
+    pub method: StaticMethod,
     pub output: BTreeSet<OutputVariable>,
     /// Boundary conditions active in this step.
     #[serde(default)]
@@ -1931,7 +2002,14 @@ pub struct Step {
 impl Step {
     /// A step with the procedure's default output and nothing active.
     pub fn new(name: impl Into<String>, procedure: Procedure) -> Step {
-        Step { name: name.into(), output: procedure.default_output(), procedure, boundary_conditions: BTreeSet::new(), loads: BTreeSet::new() }
+        Step {
+            name: name.into(),
+            method: StaticMethod::Mesh,
+            output: procedure.default_output(),
+            procedure,
+            boundary_conditions: BTreeSet::new(),
+            loads: BTreeSet::new(),
+        }
     }
 
     /// Change the procedure. Moving between a structural and a fluid procedure starts from the
@@ -1945,6 +2023,9 @@ impl Step {
                 self.loads.clear();
             }
         }
+        if !matches!(procedure, Procedure::Static {}) {
+            self.method = StaticMethod::Mesh;
+        }
         self.procedure = procedure;
     }
 }
@@ -1957,7 +2038,9 @@ pub struct StepInputs<'a> {
     elements: &'a BTreeMap<u32, crate::Element>,
     classification: &'a crate::Classification,
     sets: BTreeMap<&'a str, &'a crate::Set>,
-    materials: &'a BTreeMap<String, crate::Material>,
+    /// Without their fatigue data, which no solver reads: adding or changing it keeps results
+    /// current (a material without it serializes as before, so older results' hashes hold).
+    materials: std::borrow::Cow<'a, BTreeMap<String, crate::Material>>,
     sections: &'a BTreeMap<String, crate::Section>,
     reference_points: &'a BTreeMap<String, crate::ReferencePoint>,
     couplings: &'a BTreeMap<String, crate::Coupling>,
@@ -1965,6 +2048,8 @@ pub struct StepInputs<'a> {
     ties: &'a BTreeMap<String, crate::Tie>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     bonds: &'a BTreeMap<String, crate::Bond>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    cyclic_symmetries: &'a BTreeMap<String, crate::CyclicSymmetry>,
     masses: &'a BTreeMap<String, crate::PointMass>,
     springs: &'a BTreeMap<String, crate::Spring>,
     connectors: &'a BTreeMap<String, crate::Connector>,
@@ -2059,13 +2144,18 @@ impl Model {
             elements: &self.elements,
             classification: &self.classification,
             sets: own.sets,
-            materials: &self.materials,
+            materials: if self.materials.values().any(|m| m.fatigue.is_some()) {
+                std::borrow::Cow::Owned(self.materials.iter().map(|(n, m)| (n.clone(), crate::Material { fatigue: None, ..m.clone() })).collect())
+            } else {
+                std::borrow::Cow::Borrowed(&self.materials)
+            },
             sections: &self.sections,
             reference_points: &self.reference_points,
             couplings: &self.couplings,
             contacts: &self.contacts,
             ties: &self.ties,
             bonds: &self.bonds,
+            cyclic_symmetries: &self.cyclic_symmetries,
             masses: &self.masses,
             springs: &self.springs,
             connectors: &self.connectors,
@@ -2169,6 +2259,7 @@ impl Model {
     }
 
     fn check_step(&self, step: &Step, at: usize) -> Result<()> {
+        step.method.check(&step.procedure).map_err(|e| context("step", &step.name, e))?;
         step.procedure.validate().map_err(|e| context("step", &step.name, e))?;
         for set in step.procedure.sets() {
             require(&self.sets, "set", set).map_err(|e| context("step", &step.name, e))?;
@@ -2307,6 +2398,15 @@ impl Model {
                 }
             }
         }
+        // A fatigue assessment reads a linear static step's stress: a procedure that is not
+        // linear static would leave a model that cannot be opened again.
+        if self.fatigue.contains_key(&step.name) && !matches!(step.procedure, Procedure::Static {}) {
+            return Err(Error::Invalid(format!(
+                "step `{}` has a fatigue assessment, which needs a linear static step: delete the assessment (model.fatigue.delete) before changing the procedure to {}",
+                step.name,
+                step.procedure.name()
+            )));
+        }
         let name = step.name.clone();
         *self.step_mut(&name)? = step;
         Ok(())
@@ -2329,6 +2429,8 @@ impl Model {
             .collect();
         crate::not_in_use("step", name, referrers)?;
         self.steps.remove(i);
+        // Its fatigue assessment belongs to it.
+        self.fatigue.remove(name);
         Ok(())
     }
 

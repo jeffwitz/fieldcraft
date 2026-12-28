@@ -1,0 +1,267 @@
+//! Cross-check the body and every selected face before assembling a system.
+use super::*;
+use column_elasticity::host::Measures;
+use fieldcraft_mesh::tet::geometry::closest_on_triangle;
+type Point = [f64; 3];
+
+pub(super) fn norm(p: Point) -> f64 {
+    p.into_iter().map(|x| x * x).sum::<f64>().sqrt()
+}
+pub(super) fn sub(a: Point, b: Point) -> Point {
+    std::array::from_fn(|i| a[i] - b[i])
+}
+fn bounds(points: &[Point]) -> [Point; 2] {
+    let mut b = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
+    for p in points {
+        for i in 0..3 {
+            b[0][i] = b[0][i].min(p[i]);
+            b[1][i] = b[1][i].max(p[i]);
+        }
+    }
+    b
+}
+pub(super) fn body(problem: &Problem, native: &Measures) -> Result<()> {
+    geometry(problem, native.volume, &native.boundary)
+}
+pub(super) fn geometry(problem: &Problem, volume: f64, boundary: &[Point]) -> Result<()> {
+    let surface = problem.part.surface();
+    let points = surface.points();
+    let b = bounds(points);
+    let extent = norm(sub(b[1], b[0]));
+    let host = problem.host_bounds;
+    if !(problem.host_volume > 0. && (volume * MM.powi(3) - problem.host_volume).abs() <= SAME_AREA * problem.host_volume) {
+        return Err(refused("active design and IGA volume disagree"));
+    }
+    if host.into_iter().zip(b).any(|(x, y)| norm(sub(x, y)) > 4. * problem.tolerance) {
+        return Err(refused("host tessellation and active design bounds disagree"));
+    }
+    let reach = 4. * problem.tolerance;
+    let vol = volume * MM.powi(3);
+    if !reach.is_finite() || !(reach > 0. && extent > 0. && vol > 0.) || (surface.volume() - vol).abs() > SAME_AREA * vol {
+        return Err(refused("host and IGA volume disagree"));
+    }
+    let samples: Vec<_> = boundary.iter().map(|p| p.map(|x| x * MM)).collect();
+    if bounds(&samples).into_iter().zip(b).any(|(a, h)| norm(sub(a, h)) > reach) {
+        return Err(refused("host and IGA bounds disagree"));
+    }
+    for p in samples {
+        let on_surface = surface.triangles().iter().any(|t| {
+            let [a, b, c] = t.map(|i| points[i as usize]);
+            if (0..3).any(|i| p[i] + reach < a[i].min(b[i]).min(c[i]) || p[i] - reach > a[i].max(b[i]).max(c[i])) {
+                return false;
+            }
+            norm(sub(p, closest_on_triangle(p, a, b, c))) <= reach
+        });
+        if !on_surface {
+            return Err(refused("native boundary outside the host tessellation tolerance"));
+        }
+    }
+    Ok(())
+}
+
+pub(super) struct Group {
+    pub surfaces: Vec<Surface>,
+    pub area: f64,
+    pub vector: Point,
+}
+
+pub(super) fn cross([a, b, c]: Point, [x, y, z]: Point) -> Point {
+    [b * z - c * y, c * x - a * z, a * y - b * x]
+}
+pub(super) fn dot(a: Point, b: Point) -> f64 {
+    a.into_iter().zip(b).map(|(x, y)| x * y).sum()
+}
+
+pub(super) fn horizontal(part: &Part, face: u32) -> bool {
+    part.plane_normal(face).is_some_and(|[x, y, _]| x.abs() < 1e-9 && y.abs() < 1e-9)
+}
+
+pub(super) fn check_wall(part: &Part, face: u32, native: bool) -> Result<()> {
+    let plane = part.plane_normal(face).is_some_and(|n| n[2].abs() < 1e-9);
+    let cylinder = part
+        .curved(|tag| tag == face)
+        .iter()
+        .any(|(_, shape)| matches!(shape,fieldcraft_fcm::Curved::Cylinder{axis,..} if (axis[0].abs()<1e-9 && axis[1].abs()<1e-9) || (native && axis.iter().filter(|x|x.abs()<1e-9).count()==2)));
+    let name = part.face_name(face);
+    if !plane && !cylinder {
+        return Err(refused(format!("{name}: expected a horizontal or vertical plane or an axial cylinder")));
+    }
+    Ok(())
+}
+
+fn wall_faces(problem: &Problem, face: u32, m: &Measures) -> Result<Vec<Surface>> {
+    let part = problem.part;
+    check_wall(part, face, false)?;
+    let name = part.face_name(face);
+    let op = owner(part, face)?;
+    let surface = part.surface();
+    let facets: Vec<_> = surface
+        .triangles()
+        .iter()
+        .zip(surface.tri_face())
+        .filter(|(_, tag)| **tag == face)
+        .map(|(t, _)| t.map(|i| surface.points()[i as usize]))
+        .collect();
+    let belongs = |p: Point, n: Point| {
+        let p = p.map(|x| x * MM);
+        facets.iter().any(|&[a, b, c]| {
+            let area = cross(sub(b, a), sub(c, a));
+            dot(area, n) > 0. && norm(sub(p, closest_on_triangle(p, a, b, c))) <= 4. * problem.tolerance
+        })
+    };
+    let mut matched = vec![];
+    for (i, w) in m.walls.iter().enumerate() {
+        if w.operation.as_ref() != Some(&op) {
+            continue;
+        }
+        if w.samples.iter().all(|&(p, n)| belongs(p, n)) {
+            matched.push(Surface::Wall(i));
+        }
+    }
+    if matched.is_empty() {
+        return Err(refused(format!("{name}: no matching exterior wall from {op}")));
+    }
+    Ok(matched)
+}
+
+pub(super) fn group(problem: &Problem, face: u32, caps: Option<Vec<Cap>>, m: &Measures) -> Result<Group> {
+    let part = problem.part;
+    let mut area = 0.;
+    let mut vector = [0.; 3];
+    let mut first = [0.; 3];
+    let surfaces = if let Some(caps) = caps {
+        let (z, sign) = level(part, face)?;
+        for &(parent, _) in &caps {
+            let s = m.sections.get(&parent).ok_or_else(|| refused("lost native cap measures"))?;
+            area += s.area * MM * MM;
+            for (component, moment) in first.iter_mut().zip(&s.first) {
+                *component += moment * MM.powi(3);
+            }
+        }
+        vector[2] = area * sign;
+        first[2] = area * z;
+        caps.into_iter().map(Surface::Cap).collect()
+    } else {
+        let walls = wall_faces(problem, face, m)?;
+        for &s in &walls {
+            let Surface::Wall(id) = s else { unreachable!() };
+            let w = &m.walls[id];
+            area += w.area * MM * MM;
+            for d in 0..3 {
+                vector[d] += w.vector_area[d] * MM * MM;
+                first[d] += w.centre[d] * w.area * MM.powi(3);
+            }
+        }
+        walls
+    };
+    compare(problem, face, area, vector, first)?;
+    Ok(Group { surfaces, area, vector })
+}
+
+pub(super) fn compare(problem: &Problem, face: u32, area: f64, vector: Point, first: Point) -> Result<()> {
+    let surface = problem.part.surface();
+    let triangles =
+        surface.triangles().iter().zip(surface.tri_face()).filter(|(_, tag)| **tag == face).map(|(tri, _)| tri.map(|k| surface.points()[k as usize]));
+    compare_facets(problem, face, area, vector, first, triangles)
+}
+
+pub(super) fn compare_facets(
+    problem: &Problem,
+    face: u32,
+    area: f64,
+    vector: Point,
+    first: Point,
+    triangles: impl Iterator<Item = [Point; 3]>,
+) -> Result<()> {
+    let part = problem.part;
+    let (facets, normal) = part.area(face);
+    let mut host = [0.; 3];
+    for [a, b, c] in triangles {
+        let w = norm(cross(sub(b, a), sub(c, a))) / 6.;
+        for d in 0..3 {
+            host[d] += w * (a[d] + b[d] + c[d]);
+        }
+    }
+    if !(area > 0.
+        && facets > 0.
+        && (area - facets).abs() <= SAME_AREA * area
+        && norm(sub(vector, normal)) <= SAME_AREA * area
+        && norm(sub(first.map(|x| x / area), host.map(|x| x / facets))) <= 4. * problem.tolerance)
+    {
+        return Err(refused(format!("face {}: inconsistent area, normal or first moment", part.face_name(face))));
+    }
+    Ok(())
+}
+
+pub(super) fn face(load: &Load) -> Option<u32> {
+    match *load {
+        Load::Pressure { face, .. } | Load::Traction { face, .. } | Load::Force { face, .. } => Some(face),
+        Load::Gravity { .. } => None,
+    }
+}
+
+pub(super) fn apply(problem: &Problem, groups: &BTreeMap<u32, Group>, bc: &mut Conditions, volume: f64) -> Result<(Point, f64)> {
+    let mut expected = [0.; 3];
+    let mut size = 0.;
+    for set in problem.loads {
+        if let [Load::Gravity { acceleration }] = set.as_slice() {
+            let density = problem.material.density;
+            if !(density > 0. && density.is_finite()) {
+                return Err(refused("gravity requires positive mass density"));
+            }
+            let b = acceleration.map(|a| a * density * MM.powi(3));
+            for d in 0..3 {
+                bc.body_force[d] += b[d];
+                expected[d] += b[d] * volume;
+            }
+            size += norm(b) * volume;
+            continue;
+        }
+        // Reunite each named total force before dividing by native area.
+        let mut force = [0.; 3];
+        let mut total = 0.;
+        for load in set {
+            total += groups[&face(load).ok_or_else(|| refused("invalid gravity group"))?].area;
+            if let Load::Force { force: f, .. } = load {
+                for d in 0..3 {
+                    force[d] += f[d];
+                }
+            }
+        }
+        if !(total > 0.) {
+            return Err(refused("empty load selection"));
+        }
+        for load in set {
+            let g = &groups[&face(load).ok_or_else(|| refused("invalid gravity group"))?];
+            let (t, p) = match *load {
+                Load::Pressure { pressure, .. } => ([0.; 3], pressure),
+                Load::Traction { traction, .. } => (traction, 0.),
+                Load::Force { .. } => (force.map(|x| x / total), 0.),
+                Load::Gravity { .. } => return Err(refused("invalid gravity group")),
+            };
+            size += (norm(t) + p.abs()) * g.area;
+            for d in 0..3 {
+                expected[d] += t[d] * g.area - p * g.vector[d];
+            }
+            for &surface in &g.surfaces {
+                match surface {
+                    Surface::Cap(cap) => {
+                        let v = bc.traction.entry(cap).or_default();
+                        for i in 0..3 {
+                            v[i] += t[i] / MPA;
+                        }
+                        v[2] += if cap.1 { -p / MPA } else { p / MPA };
+                    }
+                    Surface::Wall(id) => {
+                        let v = bc.walls.entry(id).or_default();
+                        for (component, value) in v.traction.iter_mut().zip(t) {
+                            *component += value / MPA;
+                        }
+                        v.pressure += p / MPA;
+                    }
+                }
+            }
+        }
+    }
+    Ok((expected, size))
+}

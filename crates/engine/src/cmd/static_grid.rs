@@ -38,7 +38,7 @@ pub const STATIC_GRID: CommandSpec = CommandSpec {
     run,
 };
 
-fn refused(message: String) -> EngineError {
+pub(super) fn refused(message: String) -> EngineError {
     EngineError::Solver(fieldcraft_solver::Error::NotSupported(message))
 }
 
@@ -73,7 +73,7 @@ fn length(s: &Session, si: f64) -> String {
 /// or, of several, every one a section is assigned to (a warning names those left out). A cell
 /// of a partitioned body is refused: its cut faces join it to the other cells, which a solve of
 /// the cell without them leaves free.
-fn bodies<'a>(s: &'a Session, p: &Value, warnings: &mut Vec<String>) -> Result<Vec<&'a Shape>> {
+pub(super) fn bodies<'a>(s: &'a Session, p: &Value, warnings: &mut Vec<String>) -> Result<Vec<&'a Shape>> {
     let Some(design) = s.design.as_deref() else {
         return Err(refused(
             "a body that is no body of an open design (geometry.open); imported surface meshes are not solved on the grid yet".into(),
@@ -202,12 +202,12 @@ fn peak(peak: Option<Peak>, parts: &[Part], solutions: &[Solution]) -> Value {
 /// the meshed solve's fraction, of the magnitudes of all the forces of the step, applied and
 /// carried (`all`), and not of its own terms alone: a support that only lets a face slide
 /// carries what rounding leaves of the forces across it.
-fn settled(sum: [f64; 3], all: f64) -> [f64; 3] {
+pub(super) fn settled(sum: [f64; 3], all: f64) -> [f64; 3] {
     sum.map(|c| if c.abs() <= CANCELLED * all { 0.0 } else { c })
 }
 
 /// One of the words of `choices`; anything else names them.
-fn word<T: Copy>(p: &Value, key: &str, choices: &[(&str, T)]) -> Result<Option<T>> {
+pub(super) fn word<T: Copy>(p: &Value, key: &str, choices: &[(&str, T)]) -> Result<Option<T>> {
     let Some(given) = opt::<String>(p, key)? else { return Ok(None) };
     match choices.iter().find(|(name, _)| *name == given) {
         Some((_, value)) => Ok(Some(*value)),
@@ -219,7 +219,7 @@ fn word<T: Copy>(p: &Value, key: &str, choices: &[(&str, T)]) -> Result<Option<T
 }
 
 /// A length parameter between two parts of the body's diagonal, or `None` when it is left out.
-fn length_in(s: &Session, p: &Value, key: &str, parts: (f64, f64), diagonal: f64) -> Result<Option<f64>> {
+pub(super) fn length_in(s: &Session, p: &Value, key: &str, parts: (f64, f64), diagonal: f64) -> Result<Option<f64>> {
     let Some(given) = p.get(key) else { return Ok(None) };
     let (least, most) = (parts.0 * diagonal, parts.1 * diagonal);
     match given.as_f64().filter(|v| (least..=most).contains(v)) {
@@ -278,7 +278,7 @@ pub(super) fn surface(shape: &Shape, tolerance: f64) -> Result<BoundarySurface> 
 /// Body `shape` as the solver takes it: its surface triangulated within `tolerance`, its faces
 /// by name, with the normal of each plane one and the surface of each round one, converted
 /// from the geometry's unit.
-fn part(shape: &Shape, tolerance: f64) -> Result<Part> {
+pub(super) fn part(shape: &Shape, tolerance: f64) -> Result<Part> {
     use crate::units::{geometry_length, geometry_point};
     let surface = surface(shape, tolerance)?;
     let exact = super::mesh::analytic_surfaces(shape);
@@ -476,6 +476,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         temperature: None,
         nonlinear: None,
         contacts: Vec::new(),
+        plastic_strain: Vec::new(),
     };
     let faces: Vec<GridFace> = solved
         .faces
@@ -483,6 +484,8 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         .map(|(body, tag)| GridFace { body: *body, name: parts.get(*body).map_or_else(|| format!("face {tag}"), |part| part.face_name(*tag)) })
         .collect();
     let grid = GridResult {
+        native: None,
+        iga: false,
         design: DesignStamp::of(s.design.as_ref()),
         bodies: names.iter().map(|name| name.to_string()).collect(),
         result,
@@ -496,6 +499,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 mod sampled;
+pub(super) use sampled::display;
 
 #[cfg(test)]
 mod tests;

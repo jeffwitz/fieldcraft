@@ -40,8 +40,15 @@ pub const MAX_FEATURES_PER_BODY: usize = 10_000;
 pub(crate) struct History {
     pub(crate) doc: Document,
     pub(crate) state: std::sync::Arc<ModelState>,
+    /// The sketches placed in the world as the bodies are, by feature id: a component's sketch at
+    /// its first placement (its plane and component-space wires moved), every other as it is.
+    pub(crate) placed_sketches: BTreeMap<u64, std::sync::Arc<solidcraft_doc::SolvedSketch>>,
     /// Error per feature id, from the rebuild.
     pub(crate) errors: BTreeMap<u64, String>,
+    /// The bodies [`crate::Design`] renamed from SolidCraft's names (the pieces of a split body,
+    /// numbered by position): (SolidCraft's, the design's). What SolidCraft's own records of the
+    /// bodies, such as its frame members', are read through.
+    pub(crate) renamed: Vec<(String, String)>,
 }
 
 impl std::fmt::Debug for History {
@@ -438,6 +445,56 @@ impl History {
 }
 
 impl Design {
+    /// Exchange files also have a timeline: one Import containing a B-rep.
+    /// Inspect live operations, including inside embedded and renamed projects.
+    /// This source check does not certify the resulting volumes.
+    pub fn iga_source_issue(&self) -> Option<&'static str> {
+        use solidcraft_doc::FeatureKind;
+        const BREP: &str = "B-rep only. IGA needs SolidCraft construction history to build spline volumes.";
+        let Some(history) = &self.history else { return Some(BREP) };
+        let mut stock = false;
+        let mut finishing = false;
+        for f in history.doc.features.iter().filter(|f| !f.suppressed) {
+            match &f.kind {
+                FeatureKind::Import { .. } => return Some(BREP),
+                FeatureKind::Sketch { .. } if !finishing => (),
+                FeatureKind::Box { .. } | FeatureKind::Cylinder { .. } | FeatureKind::Extrude { .. } if !finishing => stock = true,
+                FeatureKind::Fillet { .. } | FeatureKind::Chamfer { .. } if stock => finishing = true,
+                _ => return Some("IGA supports vertical extrusions followed by compatible floor fillets and chamfers."),
+            }
+        }
+        if !stock {
+            return Some(BREP);
+        }
+        if !self.errors.is_empty() || self.bodies.len() != 1 || !self.cuts.is_empty() || self.defeat.is_some() {
+            return Some("IGA needs one successfully rebuilt solid with its original geometry.");
+        }
+        None
+    }
+
+    /// The design's timeline as the script that rebuilds it, one `timeline.add` a feature, as
+    /// SolidCraft's `timeline.export_script` writes it: what a solver on the part's own volumes
+    /// makes them from. An error for a design not opened from a timeline.
+    pub fn history_script(&self) -> Result<String> {
+        let history = self.history.as_deref().ok_or_else(|| crate::Error::Invalid("the design has no feature timeline".into()))?;
+        // A naming request is editor metadata. Keep evaluated body names,
+        // entity IDs and all construction fields in the analysis export.
+        let commands: Vec<serde_json::Value> = history
+            .doc
+            .features
+            .iter()
+            .map(|feature| {
+                let mut item = serde_json::json!(feature);
+                if let Some(fields) = item.as_object_mut() {
+                    fields.remove("requested_body_names");
+                }
+                serde_json::json!({"command": "timeline.add", "params": {"feature": item}})
+            })
+            .collect();
+        let steps = commands.len();
+        Ok(serde_json::json!({"omitted": [], "path": null, "script": {"commands": commands}, "steps": steps}).to_string())
+    }
+
     /// The features that built each body of the design as opened (`body`: only that one), in
     /// timeline order. Partition cells are described by the body they were cut from. An error
     /// for a design not opened from a timeline (shapes built in code) or a body it lacks.

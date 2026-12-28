@@ -22,6 +22,8 @@ use crate::{CommandSpec, Session, catalogue};
 pub enum Requirement {
     /// An open SolidCraft design (`geometry.open`).
     Design,
+    /// A constructive CAD source from which the IGA solver can attempt volume construction.
+    IgaSource,
     /// Geometry to mesh: an open design or an imported surface.
     Geometry,
     /// A datum plane, axis or point.
@@ -112,6 +114,8 @@ pub enum Requirement {
     DisplacementResult,
     /// Stresses and reactions (static or explicit steps).
     StressResult,
+    /// A current native volume solution with its face transfer.
+    NativeFaceMap,
     /// A solved linear static step (stresses to linearise through a section).
     LinearStaticResult,
     /// A saved view.
@@ -153,6 +157,11 @@ impl Requirement {
         let has_elements = !m.elements().is_empty();
         match self {
             Requirement::Design => s.design.is_some(),
+            Requirement::IgaSource => s.iga_source_issue().is_none(),
+            Requirement::NativeFaceMap => s.result_steps().any(|(name, _)| {
+                s.latest_result(name)
+                    .is_some_and(|(r, current)| current && r.grid().and_then(|g| g.native.as_ref()).and_then(|n| n.face_bindings()).is_some())
+            }),
             Requirement::Geometry => s.design.is_some() || !s.surfaces.is_empty(),
             Requirement::Datum => !m.datums().is_empty(),
             Requirement::DatumPlane => m.datums().values().any(|d| d.plane().is_some()),
@@ -227,6 +236,7 @@ impl Requirement {
     pub fn what(self) -> &'static str {
         match self {
             Requirement::Design => "an open design",
+            Requirement::IgaSource => "one SolidCraft solid with supported construction history. A B-rep alone cannot supply IGA volumes",
             Requirement::Geometry => "geometry (an open design or an imported surface)",
             Requirement::Datum => "a datum",
             Requirement::DatumPlane => "a datum plane",
@@ -276,6 +286,7 @@ impl Requirement {
             Requirement::ModalResult => "a solved frequency, buckling or cavity step",
             Requirement::DisplacementResult => "a solved static, frequency, harmonic or explicit step",
             Requirement::StressResult => "a solved static or explicit step",
+            Requirement::NativeFaceMap => "a current IGA result on native volumes",
             Requirement::LinearStaticResult => "a solved linear static step",
             Requirement::SavedView => "a saved view",
             Requirement::Render => "a render",
@@ -299,7 +310,7 @@ impl Requirement {
     /// The command that provides it.
     pub fn provider(self) -> &'static str {
         match self {
-            Requirement::Design | Requirement::Geometry => "geometry.open",
+            Requirement::Design | Requirement::IgaSource | Requirement::Geometry => "geometry.open",
             Requirement::Datum | Requirement::DatumPlane => "geometry.datum",
             Requirement::DatumAxis => "geometry.datum.axis",
             Requirement::DatumPoint => "geometry.datum.point",
@@ -336,7 +347,7 @@ impl Requirement {
             Requirement::InitialField => "model.initial_field.map",
             Requirement::Step => "model.step.create",
             Requirement::ActiveStep => "model.step.activate",
-            Requirement::Result => "solve.run",
+            Requirement::Result | Requirement::NativeFaceMap => "solve.run",
             Requirement::ExternalResults => "results.import.vtu",
             Requirement::AnimationSource => "results.import.vtu",
             Requirement::ResultsShown => "results.contour",
@@ -385,7 +396,7 @@ impl crate::schema::Collection {
             C::FluidRegion => Requirement::FluidRegion,
             C::Step => Requirement::Step,
             C::SolvedStep => Requirement::Result,
-            C::Body | C::Instance => Requirement::Design,
+            C::Body | C::Instance | C::Sketch => Requirement::Design,
             C::Datum => Requirement::Datum,
             C::DatumPlane => Requirement::DatumPlane,
             C::DatumAxis => Requirement::DatumAxis,
@@ -492,7 +503,22 @@ impl Session {
 
     /// Whether `spec` can run now: `Err` names every requirement it misses.
     pub fn availability(&self, spec: &CommandSpec) -> std::result::Result<(), Unavailable> {
-        let missing: Vec<Missing> = spec.requires.iter().filter(|r| !r.met(self)).map(|&r| Missing(r)).collect();
+        let mut missing: Vec<Missing> = spec.requires.iter().filter(|r| !r.met(self)).map(|&r| Missing(r)).collect();
+        if spec.id == "solve.run" && self.model.steps().iter().any(|st| !st.method.is_mesh()) {
+            if self.model.steps().iter().all(|st| !st.method.is_mesh() || st.procedure.fluid_domain().is_some()) {
+                missing.retain(|r| !matches!(r.0, Requirement::Analysable | Requirement::ElementSection | Requirement::ElementMaterial));
+            }
+            if self.model.steps().iter().any(|st| matches!(st.method, fieldcraft_model::steps::StaticMethod::Iga { .. }))
+                && !Requirement::IgaSource.met(self)
+            {
+                missing.push(Missing(Requirement::IgaSource));
+            }
+            for requirement in [Requirement::Design, Requirement::Material, Requirement::Section] {
+                if !requirement.met(self) {
+                    missing.push(Missing(requirement));
+                }
+            }
+        }
         if missing.is_empty() {
             return Ok(());
         }

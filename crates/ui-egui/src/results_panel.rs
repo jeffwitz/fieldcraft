@@ -167,7 +167,7 @@ fn fluid_frame_line(playing: bool, k: usize, n: usize) -> String {
 
 /// The legend's title: the field with its unit (a mode shape normalised), or the shape drawn.
 fn title(plot: &Plot) -> String {
-    if plot.unavailable {
+    if plot.unavailable || plot.waiting {
         return plot.view.contour.map_or_else(|| "Field unavailable".into(), |f| f.title(&plot.result, &plot.units));
     }
     match (&plot.contour, plot.mode()) {
@@ -225,6 +225,13 @@ fn legend_layout(plot: &Plot, painter: &egui::Painter, view: Rect, rect: Rect, a
     let title = title(plot);
     let fluid = fluid_result(plot);
     let mut step = format!("Step {}", plot.view.step);
+    if let Some(surface) = plot.result.grid() {
+        step.push_str(if surface.iga { " · IGA" } else { " · Grid" });
+        if surface.iga {
+            lines.push(("Sharp inner edges".into(), t.warm));
+            lines.push(("Stress peaks unqualified".into(), t.warm));
+        }
+    }
     if let Some((mode, value)) = plot.mode() {
         step.push_str(&format!(", mode {mode}: {value}"));
     }
@@ -259,12 +266,23 @@ fn legend_layout(plot: &Plot, painter: &egui::Painter, view: Rect, rect: Rect, a
         lines.push(("Field not saved at this increment".into(), t.warm));
         lines.push(("No stress output, or past the step's field cap".into(), t.warm));
     }
+    if plot.waiting {
+        lines.push(("Calculating…".into(), t.text_dim));
+    }
     if let Some(error) = &plot.flow_error {
         lines.push((format!("Flow not drawn: {error}"), t.warm));
     }
     if let Some(l) = plot.contour.as_ref().filter(|_| plot.view.range_min.is_some() || plot.view.range_max.is_some()) {
         let scale = l.max.1.abs().max(l.min.1.abs());
         lines.push((format!("Legend clamped to {} … {}", number_in(l.bands.min, scale), number_in(l.bands.max, scale)), t.warm));
+    }
+    if let Some(l) = &plot.contour
+        && l.field == Field::VonMises
+        && let Some(q) = l.p99
+        && q > 0.
+        && l.max.1 > 5. * q
+    {
+        lines.push(("Local peak · check a path away from the edge".into(), t.warm));
     }
     if let Some((lo, hi)) = plot.contour.as_ref().and_then(|l| l.wall) {
         let scale = lo.abs().max(hi.abs());
@@ -635,7 +653,8 @@ fn rows(app: &mut ModelApp, plot: &Plot, ui: &mut egui::Ui, t: &Tokens) {
             if ui.selectable_label(plot.view.contour.is_none(), "None").clicked() {
                 run.push(("results.contour", json!({"field": "none"})));
             }
-            for f in Field::available(&plot.result) {
+            // The fields results.contour takes: the fatigue fields of an assessed step too.
+            for f in fieldcraft_engine::results::available_in(&app.session.model, &plot.result) {
                 if ui.selectable_label(plot.view.contour == Some(f), f.label()).clicked() {
                     run.push(("results.contour", json!({"field": f.id()})));
                 }
@@ -646,6 +665,25 @@ fn rows(app: &mut ModelApp, plot: &Plot, ui: &mut egui::Ui, t: &Tokens) {
     // singular peak (#191).
     if let Some(l) = &plot.contour {
         let unit = l.field.unit(&plot.result, &plot.units).map(|u| format!(" {u}")).unwrap_or_default();
+        if let Some(q) = l.p99 {
+            kit::row(ui, "Raw peak", |ui| {
+                kit::text(ui,&format!("{}{}",number(l.max.1),unit),kit::Text::Cell)
+                .backing_on_hover_text("Largest sampled value. Stress at a sharp edge or end of a support may keep growing with refinement. Compare paths at fixed distances.")
+            });
+            if q > l.min.1 && q < l.max.1 {
+                kit::row(ui, "Colour scale", |ui| {
+                    ui.horizontal_wrapped(|ui|{
+                        if kit::button(ui,"99% area",kit::Button::Normal)
+                            .backing_on_hover_text(format!("Limit colours to {}{} on the visible reference surface. Values above it keep the top colour. The peak and probes stay unchanged. This is a display aid only.",number(q),unit)).clicked(){
+                            run.push(("results.contour",json!({"step":plot.view.step,"field":"von_mises","range":{"max":q}})));
+                        }
+                        if kit::button(ui,"Full",kit::Button::Normal).clicked(){
+                            run.push(("results.contour",json!({"step":plot.view.step,"field":"von_mises","range":"auto"})));
+                        }
+                    })
+                });
+            }
+        }
         for (label, key, set, value) in
             [("Legend max", "max", plot.view.range_max, l.bands.max), ("Legend min", "min", plot.view.range_min, l.bands.min)]
         {
@@ -795,6 +833,7 @@ fn rows(app: &mut ModelApp, plot: &Plot, ui: &mut egui::Ui, t: &Tokens) {
         }
     }
     if matches!(plot.result.kind(), Kind::Static(_)) {
+        iga_face_map(ui, plot);
         kit::divider(ui, "fc_results_reactions");
         ui.horizontal(|ui| {
             if kit::button(ui, "Reaction sums", kit::Button::Normal)
@@ -838,7 +877,7 @@ fn rows(app: &mut ModelApp, plot: &Plot, ui: &mut egui::Ui, t: &Tokens) {
     let save_view = views_row(app, ui, &mut run);
     for (id, params) in run {
         // The reaction sums land in `app.reactions` (ModelApp::run_form).
-        let _ = app.run(id, params);
+        app.run_or_start(id, params);
     }
     if save_view {
         // The form starts with a free name and the viewport's camera.
@@ -1655,20 +1694,51 @@ fn component_limits(ui: &mut egui::Ui, f: &FluidResult, units: &fieldcraft_model
     });
 }
 
+fn iga_face_map(ui: &mut egui::Ui, plot: &Plot) {
+    if plot.stale {
+        return;
+    }
+    let Some(links) = plot.result.grid().and_then(|g| g.native.as_ref()).and_then(|n| n.face_bindings()) else {
+        return;
+    };
+    kit::divider(ui, "fc_iga_face_map");
+    kit::text(ui, "IGA face map", kit::Text::Heading("fc_iga_face_map_title"));
+    let rows: Vec<_> = links
+        .iter()
+        .take(16)
+        .map(|b| {
+            vec![
+                b.name.clone(),
+                if b.support.is_some() { "Fixed".to_owned() } else { "Load".to_owned() },
+                b.spans.to_string(),
+                b.controls.to_string(),
+            ]
+        })
+        .collect();
+    crate::reply::text_table(ui, "fc_iga_face_counts", &["Face", "Use", "Spans", "Controls"], &rows);
+    if links.len() > rows.len() {
+        kit::status_line(ui, &format!("Showing {} of {}. Use results.iga.faces for all faces.", rows.len(), links.len()), kit::StatusTone::Dim);
+    }
+    kit::status_line(ui, "Controls can be shared across faces.", kit::StatusTone::Dim);
+}
+
 /// The reaction sums: per set and over the model, the force and the moment about the point, and
 /// the applied total beside the reacted one (they balance in equilibrium). Round-off below a
 /// billionth of the largest force (moment) is 0.
 fn reactions_table(ui: &mut egui::Ui, r: &Value, plot: &Plot) {
     let vector = |v: &Value| -> Option<[f64; 3]> { serde_json::from_value(v.clone()).ok() };
+    let face_forces = r["total"]["faces"].is_number();
+    let entity = if face_forces { "faces" } else { "nodes" };
     let rows: Vec<(String, Option<[f64; 3]>, Option<[f64; 3]>)> = r["sets"]
         .as_array()
         .into_iter()
         .flatten()
         .map(|s| {
-            let nodes = s["nodes"].as_u64().unwrap_or(0);
-            (format!("{} ({} nodes)", s["set"].as_str().unwrap_or("?"), count(nodes)), vector(&s["force"]), vector(&s["moment"]))
+            let n = s[entity].as_u64().unwrap_or(0);
+            let unit = if n == 1 { entity.trim_end_matches('s') } else { entity };
+            (format!("{} ({} {unit})", s["set"].as_str().unwrap_or("?"), count(n)), vector(&s["force"]), vector(&s["moment"]))
         })
-        .chain(std::iter::once(("All nodes".to_string(), vector(&r["total"]["force"]), vector(&r["total"]["moment"]))))
+        .chain(std::iter::once((format!("All {entity}"), vector(&r["total"]["force"]), vector(&r["total"]["moment"]))))
         .collect();
     let applied = vector(&r["applied"]);
     let largest = |vs: &mut dyn Iterator<Item = [f64; 3]>| vs.flatten().map(f64::abs).filter(|x| x.is_finite()).fold(0.0, f64::max);
@@ -1676,14 +1746,21 @@ fn reactions_table(ui: &mut egui::Ui, r: &Value, plot: &Plot) {
     let moment_scale = largest(&mut rows.iter().filter_map(|r| r.2));
     let (force, moment) = (unit_of(Quantity::Force, &plot.units), unit_of(Quantity::Moment, &plot.units));
     let about = vector(&r["about"]).unwrap_or_default();
-    kit::status_line(ui, &format!("Moments about ({})", components(&about, 0.0)), kit::StatusTone::Dim);
+    if face_forces {
+        kit::status_line(ui, "Reaction forces by face", kit::StatusTone::Dim);
+    } else {
+        kit::status_line(ui, &format!("Moments about ({})", components(&about, 0.0)), kit::StatusTone::Dim);
+    }
     let cells = |v: Option<[f64; 3]>, scale: f64| -> Vec<String> {
         (0..3).map(|k| v.and_then(|v| v.get(k).copied()).map_or("—".into(), |x| number_in(x, scale))).collect()
     };
     let (f_label, m_label) = (titled("F", force.as_deref()), titled("M", moment.as_deref()));
     for (name, f, m) in &rows {
         kit::text(ui, name, kit::Text::Heading("fc_results_reactions"));
-        let table = [[vec![f_label.clone()], cells(*f, force_scale)].concat(), [vec![m_label.clone()], cells(*m, moment_scale)].concat()];
+        let mut table = vec![[vec![f_label.clone()], cells(*f, force_scale)].concat()];
+        if !face_forces {
+            table.push([vec![m_label.clone()], cells(*m, moment_scale)].concat());
+        }
         crate::reply::text_table(ui, &format!("fc_results_reactions_{name}"), &["", "X", "Y", "Z"], &table);
     }
     if applied.is_some() {
