@@ -181,7 +181,7 @@ pub fn check_parent_supports(history: &str, resolve: Grading, supports: &[Suppor
 }
 
 /// Inspect the active geometry sets before building the spline volumes.
-pub fn check_selections(part: &Part, supports: &[Support], loads: &[Vec<Load>], resolve: bool) -> Result<()> {
+pub fn check_selections(part: &Part, supports: &[Support], loads: &[Vec<Load>], resolve: Grading) -> Result<()> {
     let loaded: BTreeSet<_> = loads.iter().flatten().filter_map(verify::face).collect();
     let mut upper = false;
     for face in loaded.iter().copied().chain(supports.iter().map(|s| s.face)) {
@@ -189,13 +189,13 @@ pub fn check_selections(part: &Part, supports: &[Support], loads: &[Vec<Load>], 
         if verify::horizontal(part, face) {
             upper |= loaded.contains(&face) && level(part, face)?.1 > 0.;
         } else {
-            verify::check_wall(part, face)?;
+            verify::check_wall(part, face, matches!(resolve, Grading::NativeClamps | Grading::NativeUniform))?;
         }
         if loaded.contains(&face) && supports.iter().any(|b| b.face == face && b.fixed == [true; 3]) {
             return Err(refused(format!("load on fully prescribed face {}", part.face_name(face))));
         }
     }
-    if resolve && !upper {
+    if resolve == Grading::Steps && !upper {
         return Err(refused("At loaded steps needs a loaded upper face. Use Uniform for side loads or gravity alone"));
     }
     Ok(())

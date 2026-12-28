@@ -76,12 +76,12 @@ pub(super) fn horizontal(part: &Part, face: u32) -> bool {
     part.plane_normal(face).is_some_and(|[x, y, _]| x.abs() < 1e-9 && y.abs() < 1e-9)
 }
 
-pub(super) fn check_wall(part: &Part, face: u32) -> Result<()> {
+pub(super) fn check_wall(part: &Part, face: u32, native: bool) -> Result<()> {
     let plane = part.plane_normal(face).is_some_and(|n| n[2].abs() < 1e-9);
     let cylinder = part
         .curved(|tag| tag == face)
         .iter()
-        .any(|(_, shape)| matches!(shape,fieldcraft_fcm::Curved::Cylinder{axis,..} if axis[0].abs()<1e-9 && axis[1].abs()<1e-9));
+        .any(|(_, shape)| matches!(shape,fieldcraft_fcm::Curved::Cylinder{axis,..} if (axis[0].abs()<1e-9 && axis[1].abs()<1e-9) || (native && axis.iter().filter(|x|x.abs()<1e-9).count()==2)));
     let name = part.face_name(face);
     if !plane && !cylinder {
         return Err(refused(format!("{name}: expected a horizontal or vertical plane or an axial cylinder")));
@@ -91,7 +91,7 @@ pub(super) fn check_wall(part: &Part, face: u32) -> Result<()> {
 
 fn wall_faces(problem: &Problem, face: u32, m: &Measures) -> Result<Vec<Surface>> {
     let part = problem.part;
-    check_wall(part, face)?;
+    check_wall(part, face, false)?;
     let name = part.face_name(face);
     let op = owner(part, face)?;
     let surface = part.surface();

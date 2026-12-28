@@ -572,3 +572,16 @@ fn iga_native_load_sets_reopen_four_floor_rounds() {
     let volume = 80. * 50. * 10. - 40. * 20. * 6. + 120. * 4. * (1. - pi / 4.) - 4. * 8. * (5. / 3. - pi / 2.);
     check_native_balance(&mut reopened, volume, [13. - 500., 17. - 200., 29. - 9810. * 2.7e-9 * volume]);
 }
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn iga_native_cross_drill_with_world_loads() {
+    let (_dir, mut s) = design(json!([
+        {"command":"timeline.add","params":{"feature":{"type":"box","corner":[0,0,0],"length":"80.0","width":"50.0","height":"10.0","operation":"new_body","id":1,"suppressed":false,"name":"F1","body_names":["Body1"]}}},
+        {"command":"timeline.add","params":{"feature":{"type":"cylinder","base":[0,25,5],"axis":[1,0,0],"radius":"2.0","height":"80.0","operation":"cut","id":2,"suppressed":false,"name":"F2","body_names":["Body1"]}}}
+    ]));
+    native_load_step(&mut s, "Body1", "F2:side", "F1:-y");
+    let end = 50. * 10. - std::f64::consts::PI * 2_f64.powi(2);
+    let volume = 80. * end;
+    check_native_balance(&mut s, volume, [13. - end, 17. - 0.25 * 800., 29. - 9810. * 2.7e-9 * volume]);
+}

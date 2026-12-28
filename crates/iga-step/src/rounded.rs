@@ -3,7 +3,11 @@
 use super::*;
 use column_elasticity::parents::{self, Geometry};
 use fieldcraft_mesh::tet::geometry::closest_on_triangle;
-use solidcraft_trivariate::{json::parse, section_patches::floor_history::FloorRound};
+use solidcraft_trivariate::{
+    json::parse,
+    nurbs_body::WideNurbsBody,
+    section_patches::{floor_history::FloorRound, solidcraft_columns::ColumnFrame},
+};
 
 const ORDER: usize = 8;
 const CLAMP_DEPTH: usize = 3;
@@ -25,7 +29,7 @@ impl Solution {
 
 // Filter by persistent identity first. Resolve fragments by oriented surface
 // witnesses, then compare the integrated area, vector area and first moment.
-fn regions(p: &Problem, volumes: &Volumes, g: &Geometry, tag: u32) -> Result<BTreeSet<usize>> {
+fn regions(p: &Problem, body: &WideNurbsBody, g: &Geometry, tag: u32) -> Result<BTreeSet<usize>> {
     use verify::{cross, dot, norm, sub};
     let op = owner(p.part, tag)?;
     let surface = p.part.surface();
@@ -40,7 +44,7 @@ fn regions(p: &Problem, volumes: &Volumes, g: &Geometry, tag: u32) -> Result<BTr
     let mut area = 0.;
     let mut vector = [0.; 3];
     let mut first = [0.; 3];
-    for (i, (face, w)) in g.faces.iter().zip(&volumes.body().boundary_regions).enumerate() {
+    for (i, (face, w)) in g.faces.iter().zip(&body.boundary_regions).enumerate() {
         let line = &w.lineage;
         if line.field("operation_id").and_then(|v| v.text()) != Ok(op.as_str())
             && !line.field("operation_ids").and_then(|v| v.items()).is_ok_and(|ids| ids.iter().any(|id| id.text() == Ok(op.as_str())))
@@ -70,11 +74,11 @@ fn regions(p: &Problem, volumes: &Volumes, g: &Geometry, tag: u32) -> Result<BTr
 
 type Selection = BTreeMap<u32, BTreeSet<usize>>;
 
-fn selected(p: &Problem, volumes: &Volumes, geometry: &Geometry, tags: BTreeSet<u32>) -> Result<Selection> {
+fn selected(p: &Problem, body: &WideNurbsBody, geometry: &Geometry, tags: BTreeSet<u32>) -> Result<Selection> {
     let mut groups = Selection::new();
     let mut owned = BTreeSet::new();
     for tag in tags {
-        let ids = regions(p, volumes, geometry, tag)?;
+        let ids = regions(p, body, geometry, tag)?;
         if !ids.is_disjoint(&owned) {
             return Err(refused("multiple face owners for a native boundary"));
         }
@@ -222,20 +226,25 @@ pub(super) fn try_solve(p: &Problem) -> Result<Option<Solved>> {
         Grading::Clamps | Grading::NativeClamps => CLAMP_DEPTH,
         _ => return Err(refused("native volumes support Uniform or Clamps grading")),
     };
+    let (frame, source) = ColumnFrame::align(&source).map_err(refused)?;
+    if edit.is_some() && frame != ColumnFrame::default() {
+        return Err(refused("a transverse floor finish needs world-space edge selection"));
+    }
     let mut volumes = Volumes::build(&source.to_string()).map_err(refused)?;
     // The edit retains the order of the original faces and appends the
     // blend. Transfer seams in the straight generator before rolling it.
     let tags = p.supports.iter().map(|bc| bc.face).chain(p.loads.iter().flatten().filter_map(verify::face)).collect();
-    let cuts = hex::seams::stations(&volumes, p.part, Some(&tags), p.tolerance).map_err(refused)?;
+    let cuts = hex::seams::in_frame(frame, &volumes, p.part, Some(&tags), p.tolerance).map_err(refused)?;
     if let Some(edit) = edit {
         volumes = volumes.with_floor_round(&edit).map_err(refused)?;
     }
     volumes = volumes.with_wall_cuts(cuts).map_err(refused)?;
-    let geometry = Geometry::new(volumes.body(), ORDER).map_err(|e| refused(e.to_string()))?;
+    let body = volumes.into_world(frame);
+    let geometry = Geometry::new(&body, ORDER).map_err(|e| refused(e.to_string()))?;
     verify::geometry(p, geometry.volume, &geometry.boundary)?;
-    let groups = selected(p, &volumes, &geometry, tags)?;
+    let groups = selected(p, &body, &geometry, tags)?;
     let problem = study(p, &groups, depth)?;
-    let field = parents::solve_study(volumes.body(), &problem).map_err(|e| refused(e.to_string()))?;
+    let field = parents::solve_study(&body, &problem).map_err(|e| refused(e.to_string()))?;
     check_integrals(&problem, &geometry, &field)?;
     let reactions = p.supports.iter().map(|bc| bc.face).zip(field.reactions.iter().copied()).collect();
     finish(

@@ -153,7 +153,7 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
         single.loads = std::collections::BTreeSet::from([name.clone()]);
         loads.push(fieldcraft_fcm_step::loads(model, &body, &single, warnings)?.pop().unwrap_or_default());
     }
-    fieldcraft_iga_step::check_selections(&part, &supports, &loads, resolve == Grading::Steps)?;
+    fieldcraft_iga_step::check_selections(&part, &supports, &loads, resolve)?;
     let history = design.history_script()?;
     if action == Action::CheckFaces {
         fieldcraft_iga_step::check_parent_supports(&history, resolve, &supports)?;

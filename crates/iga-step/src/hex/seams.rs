@@ -4,7 +4,7 @@ use super::*;
 use crate::{MM, owner};
 use column_elasticity::host::Volumes;
 use fieldcraft_fcm_step::Part;
-use solidcraft_trivariate::constraint_system::Ratio;
+use solidcraft_trivariate::{constraint_system::Ratio, section_patches::solidcraft_columns::ColumnFrame};
 use std::collections::{BTreeMap, BTreeSet};
 
 struct Seam {
@@ -13,7 +13,7 @@ struct Seam {
     height: [f64; 2],
 }
 
-fn seams(part: &Part, selected: Option<&BTreeSet<u32>>) -> Check<Vec<Seam>> {
+fn seams(frame: ColumnFrame, part: &Part, selected: Option<&BTreeSet<u32>>) -> Check<Vec<Seam>> {
     let surf = part.surface();
     let mut edges = BTreeMap::new();
     let mut out = vec![];
@@ -21,7 +21,7 @@ fn seams(part: &Part, selected: Option<&BTreeSet<u32>>) -> Check<Vec<Seam>> {
         for i in 0..3 {
             let mut ids = [tri[i], tri[(i + 1) % 3]];
             ids.sort_unstable();
-            let [a, b] = ids.map(|j| surf.points()[j as usize].map(|x| x / MM));
+            let [a, b] = ids.map(|j| frame.local(surf.points()[j as usize].map(|x| x / MM)));
             let dz = (a[2] - b[2]).abs();
             if dz == 0. || (a[0] - b[0]).hypot(a[1] - b[1]) > dz * f64::EPSILON.sqrt() {
                 continue;
@@ -81,7 +81,17 @@ pub(crate) fn resolve(volumes: Volumes, part: &Part, selected: Option<&BTreeSet<
 }
 
 pub(crate) fn stations(volumes: &Volumes, part: &Part, selected: Option<&BTreeSet<u32>>, tolerance: f64) -> Check<BTreeMap<usize, Vec<Ratio>>> {
-    let seams = seams(part, selected)?;
+    in_frame(ColumnFrame::default(), volumes, part, selected, tolerance)
+}
+
+pub(crate) fn in_frame(
+    frame: ColumnFrame,
+    volumes: &Volumes,
+    part: &Part,
+    selected: Option<&BTreeSet<u32>>,
+    tolerance: f64,
+) -> Check<BTreeMap<usize, Vec<Ratio>>> {
+    let seams = seams(frame, part, selected)?;
     let b = volumes.body();
     let mut cuts = BTreeMap::new();
     for (i, w) in b.boundary_regions.iter().enumerate() {

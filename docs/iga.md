@@ -2,7 +2,7 @@
 
 Experimental fork of FieldCraft 0.11.0 at e0652cf. The supplied FieldCraft
 prototype is adapted in this branch. The column solver stays in
-[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/5dca24899f7777623efaddef819b933692ffe181/tools/column-elasticity).
+[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/2ac0f072cc24acf7e3b7ad13e0833803ea98173d/tools/column-elasticity).
 
 ## Build in a fresh directory
 
@@ -10,7 +10,7 @@ Use the usual FieldCraft prerequisites. The helper fetches the pinned solver
 as a sibling of the checkout and refuses a different existing revision.
 
 ```sh
-git clone --branch review/iga-source --single-branch https://github.com/jeffwitz/fieldcraft.git
+git clone --branch capability/transverse-axis --single-branch https://github.com/jeffwitz/fieldcraft.git
 cd fieldcraft
 ./scripts/build-iga.sh --release
 ./target/release/fieldcraft
@@ -48,6 +48,25 @@ for the command regressions. They include an embedded study with two
 pocket walls fixed, unequal pressures, one force shared by two outer
 faces and gravity. The volume reference integrates the analytic pocket
 section through the four floor rounds.
+
+## Transverse bores on native parents
+
+Use either native option above. Axis-aligned boxes and parallel cylinder
+tools can be drawn along X, Y or Z in either direction. A single active
+tool direction determines the construction frame. Suppressed tools are
+ignored. Match topological seams in that frame. Evaluate geometry checks,
+named face selection, supports, forces, pressure and gravity in the original
+world frame. Through and blind walls still require complete matching regions.
+Mesh-only and history-free geometry stay ineligible.
+
+Oblique bores, two distinct active cylinder axes, transverse floor edits
+and transverse sketch histories remain unsupported. The original column
+solver and the Hex20 generator still require their existing vertical frame.
+To exercise a stored native step with the bore clamped, run
+
+```sh
+cargo test --locked -p fieldcraft-engine --lib iga_native_cross_drill_with_world_loads -- --ignored
+```
 
 ## Which geometry enables IGA?
 
