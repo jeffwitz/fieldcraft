@@ -2,7 +2,7 @@
 
 Experimental fork of FieldCraft 0.11.0 at e0652cf. The supplied FieldCraft
 prototype is adapted in this branch. The column solver stays in
-[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/64fdf39c72639978c1dd068da7bdfd740099dc30/tools/column-elasticity).
+[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/bce9af53d786e6ee89de0ce253b2b977dbbb8ddd/tools/column-elasticity).
 
 ## Build in a fresh directory
 
@@ -10,7 +10,7 @@ Use the usual FieldCraft prerequisites. The helper fetches the pinned solver
 as a sibling of the checkout and refuses a different existing revision.
 
 ```sh
-git clone --branch capability/face-transfer --single-branch https://github.com/jeffwitz/fieldcraft.git
+git clone --branch capability/floor-finish-history --single-branch https://github.com/jeffwitz/fieldcraft.git
 cd fieldcraft
 ./scripts/build-iga.sh --release
 ./target/release/fieldcraft
