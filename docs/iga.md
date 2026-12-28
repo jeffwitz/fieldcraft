@@ -1,7 +1,6 @@
 # Static analysis on spline volumes
 
-Experimental fork of FieldCraft 0.11.0 at e0652cf. The supplied FieldCraft
-prototype is adapted in this branch. The column solver stays in
+Experimental fork of FieldCraft 0.11.0 at e0652cf. The adaptation lives on the personal fork’s main branch. The column solver stays in
 [SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/bce9af53d786e6ee89de0ce253b2b977dbbb8ddd/tools/column-elasticity).
 
 ## Build in a fresh directory
@@ -19,13 +18,12 @@ cd fieldcraft
 ## Native volumes with several supports and loads
 
 Choose **Native volumes · uniform** or **Native volumes · clamp edges**
-(`native_uniform` or `native_clamps`). Supported terminal floor finishes
+(`native_uniform` or `native_clamps`). Supported terminal edge finishes
 also select the parent solver with `uniform` or `clamps`. Check
 `volume_solver` in the reply for `parents`. The table below describes the
 original column solver on sharp designs.
 
-* Restrain any number of whole faces, including adjoining faces. All
-  three translations must be zero on each. Multiple face sets and
+* Restrain any number of whole faces, including adjoining faces. Choose fixed, Cartesian displacement components, symmetry or frictionless support on an axis plane. A nonzero displacement can drive an otherwise unloaded study. Multiple face sets and
   several active boundary conditions are allowed. A shared constrained
   coefficient contributes to one reaction, in face tag order. Use the
   sum for a group of touching restraints. `results.reactions` reports
@@ -36,8 +34,8 @@ original column solver on sharp designs.
   by integrated native area. Loads can overlap each other. Gravity
   acts on the whole body and requires positive density.
 * Keep the same whole-face restrictions as for columns. A load on
-  a clamped face, a partial or nonzero prescribed translation, a
-  per-node force, an ambiguous selection or a missing load refuses
+  a fully prescribed face, a conflicting shared displacement, a
+  per-node force, an ambiguous selection or missing driving data refuses
   this solve. Zero applied work also refuses. No method fallback.
 * Solve checks the complete geometry and each selected region, including
   the force and moment of each surface load. Resolve the study again
@@ -76,7 +74,7 @@ To inspect the stored result without solving again use
   rational weights, control coordinates and solution coefficients.
   A displacement coefficient generally differs from the field evaluated
   at the control point. Use a physical probe for the latter.
-* `row` gives pairs of vector slot and multiplier. Slots below
+* `component_rows` gives the X, Y and Z reductions separately. Where these differ, `row` is null. Otherwise `row` gives pairs of vector slot and multiplier. Slots below
   `prescribed` refer to support translations in the order of the
   `support` indices in the face list. The others refer to free vectors.
   The same control can be constrained by a neighboring support. A free

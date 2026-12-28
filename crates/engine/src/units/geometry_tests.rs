@@ -539,9 +539,9 @@ fn iga_native_load_set_refusals() {
     s.execute("model.load.create", &json!({"name":"Overlap","type":"pressure","set":"X","magnitude":1})).unwrap();
     s.execute("model.load.create", &json!({"name":"Nodal","type":"force","target":{"set":"End"},"vector":[1,2,3],"distribution":"per_node"}))
         .unwrap();
-    for (bc, load, reason) in
-        [("Roller", "Pull", "full zero displacement"), ("HoldY", "Overlap", "fully prescribed"), ("HoldY", "Nodal", "every node")]
-    {
+    s.execute("model.step.edit", &json!({"name":"Combined","loads":["Pull"],"boundary_conditions":["HoldX","Roller"]})).unwrap();
+    s.execute("solve.run", &json!({})).unwrap();
+    for (bc, load, reason) in [("HoldY", "Overlap", "fully prescribed"), ("HoldY", "Nodal", "every node")] {
         s.execute("model.step.edit", &json!({"name":"Combined","loads":[load],"boundary_conditions":["HoldX",bc]})).unwrap();
         let check = s.execute("model.check", &json!({})).unwrap();
         assert_eq!(check["ready"], false, "{check}");
@@ -625,4 +625,62 @@ fn iga_native_face_map_tracks_analysis_and_rejects_stale_or_foreign_slots() {
     let updated = s.execute("results.iga.faces", &json!({"step":"Combined","face":"F1:+x"})).unwrap();
     assert_eq!(updated["faces"][0]["spans"], 6);
     assert_eq!(updated["faces"][0]["controls"], 30);
+}
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn iga_native_component_planes_in_world_frame() {
+    let source: Value = serde_json::from_str(include_str!("../../tests/data/axis-support.json")).unwrap();
+    let (_dir, mut s) = design(source["script"]["commands"].clone());
+    native_load_step(&mut s, "Body1", "F1:-x", "F1:-y");
+    s.execute("model.set.create", &json!({"name":"Bottom","geometry":[{"body":"Body1","face":"F1:-z"}]})).unwrap();
+    for bc in [
+        json!({"name":"Normal","type":"symmetry","target":{"set":"Y"},"plane":"y"}),
+        json!({"name":"Roll","type":"frictionless","target":{"set":"X"}}),
+        json!({"name":"Z","type":"displacement","target":{"set":"Bottom"},"values":[null,null,0,null,null,null]}),
+        json!({"name":"Drive","type":"displacement","target":{"set":"Back"},"values":[null,0.04,null,null,null,null]}),
+    ] {
+        s.execute("model.boundary_condition.create", &bc).unwrap();
+    }
+    let area = 60. * 30. - std::f64::consts::PI * 36.;
+    for driven in [false, true] {
+        let mut bcs = vec!["Normal", "Roll", "Z"];
+        if driven {
+            bcs.push("Drive");
+        }
+        let loads = if driven { vec![] } else { vec!["PY"] };
+        s.execute("model.step.edit", &json!({"name":"Combined","loads":loads,"boundary_conditions":bcs})).unwrap();
+        let reply = s.execute("solve.run", &json!({})).unwrap();
+        let r = &reply["steps"][0]["summary"];
+        let strain = if driven { 0.001 } else { -0.25 / 70000. };
+        let energy = 0.5 * area * 40. * 70000. * strain * strain;
+        assert!((r["strain_energy"].as_f64().unwrap() / energy - 1.).abs() < 1e-7, "{r}");
+        let face = s.execute("results.iga.faces", &json!({"step":"Combined","face":"F1:-y"})).unwrap();
+        let id = &face["faces"][0]["regions"][0];
+        let detail = s.execute("results.iga.faces", &json!({"step":"Combined","face":"F1:-y","region":id})).unwrap();
+        for c in detail["trace"]["controls"].as_array().unwrap() {
+            assert_eq!(c["component_rows"].as_array().unwrap().len(), 3);
+            assert!(c["displacement_coefficient"][1].as_f64().unwrap().abs() < 1e-10);
+        }
+    }
+}
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn iga_native_named_stock_and_pocket_finishes() {
+    for source in [
+        include_str!("../../tests/data/arete_haute_R1.json"),
+        include_str!("../../tests/data/usinage_coins_R4_seuls.json"),
+        include_str!("../../tests/data/usinage_coins_R4_fond_R1.json"),
+    ] {
+        let input: Value = serde_json::from_str(source).unwrap();
+        let (_dir, mut s) = design(input["script"]["commands"].clone());
+        native_load_step(&mut s, "Body1", "F1:-x", "F1:-y");
+        s.execute("model.step.edit", &json!({"name":"Combined","loads":["PY"],"boundary_conditions":["HoldX"]})).unwrap();
+        let reply = s.execute("solve.run", &json!({})).unwrap();
+        let r = &reply["steps"][0]["summary"];
+        assert_eq!(r["volume_solver"], "parents");
+        assert!((r["reaction_total"][1].as_f64().unwrap() - 200.).abs() < 1e-5, "{r}");
+        assert!(r["strain_energy"].as_f64().unwrap() > 0.);
+    }
 }

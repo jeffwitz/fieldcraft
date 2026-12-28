@@ -113,8 +113,8 @@ pub(super) fn check_route(history: &str, resolve: Grading, supports: &[Support])
 }
 
 fn check_supports(supports: &[Support]) -> Result<()> {
-    if supports.is_empty() || supports.iter().any(|bc| bc.fixed != [true; 3] || bc.value != [0.; 3]) {
-        return Err(refused("native volume IGA requires full zero displacement on every support face"));
+    if supports.is_empty() || supports.iter().any(|bc| !bc.fixed.contains(&true) || bc.value.iter().any(|v| !v.is_finite())) {
+        return Err(refused("native volume IGA requires finite displacement components on each support"));
     }
     Ok(())
 }
@@ -259,7 +259,8 @@ pub(super) fn try_solve(p: &Problem) -> Result<Option<Solved>> {
     verify::geometry(p, geometry.volume, &geometry.boundary)?;
     let groups = selected(p, &body, &geometry, tags)?;
     let problem = study(p, &groups, depth)?;
-    let field = parents::solve_study(&body, &problem).map_err(|e| refused(e.to_string()))?;
+    let values: Vec<_> = p.supports.iter().map(|bc| std::array::from_fn(|i| bc.fixed[i].then_some(bc.value[i] / MM))).collect();
+    let field = parents::solve_prescribed(&body, &problem, &values).map_err(|e| refused(e.to_string()))?;
     check_integrals(&problem, &geometry, &field)?;
     let bindings = transfer::bind(p, &geometry, &field, groups)?;
     let reactions = p.supports.iter().map(|bc| bc.face).zip(field.reactions.iter().copied()).collect();

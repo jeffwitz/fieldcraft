@@ -60,7 +60,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         .iter()
         .map(|c| {
             json!({
-                "index":c.index, "row":c.reduction, "point":c.point,"weight":c.weight,
+                "index":c.index, "row":c.reduction,"component_rows":c.component_rows, "point":c.point,"weight":c.weight,
                 "displacement_coefficient":c.displacement_coefficient, "area":c.area,"vector_area":c.vector_area
             })
         })

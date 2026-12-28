@@ -39,13 +39,15 @@ pub(super) fn bind(p: &Problem, geometry: &Geometry, field: &Field, groups: BTre
             spans.extend(t.spans.iter().map(|&s| (t.parent, s)));
             for &c in &t.controls {
                 if controls.insert((t.parent, c)) {
-                    let row = map.reduction(t.parent, c).ok_or_else(|| refused("missing trace coefficient"))?;
-                    free.extend(row.iter().filter_map(|&(i, _)| i.checked_sub(map.prescribed)));
+                    let rows = map.component_rows(t.parent, c).ok_or_else(|| refused("missing trace coefficient"))?;
+                    for (axis, row) in rows.iter().enumerate() {
+                        if support.is_some_and(|id| p.supports[id].fixed[axis]) && row.iter().any(|&(i, _)| i >= map.prescribed) {
+                            return Err(refused("free coefficient remaining on a prescribed component"));
+                        }
+                        free.extend(row.iter().filter_map(|&(i, _)| i.checked_sub(map.prescribed)));
+                    }
                 }
             }
-        }
-        if support.is_some() && !free.is_empty() {
-            return Err(refused("free coefficient remaining on a fixed face"));
         }
         result.push(Binding {
             name,
@@ -67,7 +69,8 @@ pub struct Coefficient<'a> {
     pub point: [f64; 3],
     pub weight: f64,
     pub displacement_coefficient: [f64; 3],
-    pub reduction: &'a [(usize, f64)],
+    pub reduction: Option<&'a [(usize, f64)]>,
+    pub component_rows: &'a [Vec<(usize, f64)>; 3],
     pub area: Option<f64>,
     pub vector_area: Option<[f64; 3]>,
 }
@@ -115,7 +118,8 @@ impl NativeField {
                 point: [x, y, z].map(|v| v * MM),
                 weight,
                 displacement_coefficient: f.field.coefficients().get(t.parent)?.get(index)?.map(|v| v * MM),
-                reduction: m.reduction(t.parent, index)?,
+                reduction: m.reduction(t.parent, index),
+                component_rows: m.component_rows(t.parent, index)?,
                 area: w.map(|(v, _)| v * MM.powi(2)),
                 vector_area: w.map(|(_, v)| v.map(|a| a * MM.powi(2))),
             });
