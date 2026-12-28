@@ -40,34 +40,39 @@ The project stores the step settings. Recompute the IGA field after reopening.
 
 ## Native volumes and ordered floor finishes
 
-In the static step, choose IGA and then Native volumes · uniform or
-Native volumes · clamp edges. These modes are saved as native_uniform
-and native_clamps. They opt a sharp design into the tensor parent solver.
-The previous sharp settings still run the column solver. Selecting a
-native mode never silently falls back to another solver. A saved step
-with a new option needs this fork. The result summary identifies the
-volume solver as parents or columns.
+In the static step, choose IGA and a Native volumes setting. The saved
+values are `native_uniform`, `native_clamps` and `native_edges`. The last
+one includes clamp grading and adds grading where a partial contact
+terminates on a continuing wall. A cut inside one identically restrained
+Cartesian plane does not need its own cluster. Full-edge classification
+and loaded-step grading in the original column settings differ. Keep
+those settings when reopening a study that depends on their behavior.
+The result summary identifies the volume solver as parents or columns.
+There is no automatic switch on failure.
 
 On a supported SolidCraft finish history, Uniform and Clamp edges retain
-their existing parent behavior too. Rebuild the sharp source and replay the
-terminal fillet or chamfer operations on named edges. Adjacent walls can
-be selected together. Separate operations may not touch a previously
-treated corner. Require constant positive millimetre dimensions and a
-single common floor height. Imported solids remain ineligible. The command
-checks the design, support and pressure geometry before assembly.
+their existing parent behavior too. Rebuild the sharp source and replay
+the terminal fillet or chamfer operations on named edges. A profile can
+have upright rounds followed by a floor finish. A single terminal finish
+can cross connected coplanar caps or lie at a boss foot. Remote levels
+must clear the treatment band. See [the adapter guide](../../docs/iga.md)
+for geometry restrictions and separated Cartesian drill directions.
 
 The native solver grades the neighbor underneath the clamp and transfers
-only support stations across a second interface. Exposed ends of a
-partially fixed face get full-multiplicity knots. A certified isolated
+selected refinement stations across a second interface. Exposed ends of
+a partially fixed face get full-multiplicity knots. A certified isolated
 simple vertex uses transformed quadrature. Its parent index and parameters
 are reported in singular_span_vertices. The sampled maximum is not a
 stress estimate at such a point.
 
-For this path select a single fixed geometry face, one distinct face with
-normal pressure and one isotropic material. Choose Uniform or Clamps.
-Other data return an error. The sharp-column path keeps its existing
-loads and restraint options. Select the face that remains after the round,
-not the curved blend. A seam between named wall fragments becomes an
+Use one isotropic material. Whole geometry faces accept prescribed
+Cartesian components, including nonzero translations. Symmetry and
+frictionless supports require a verified coordinate plane. Combine
+pressures, distributed forces, tractions and gravity on the same step.
+A driven displacement can supply the work without a surface load.
+The study must restrain every rigid motion. Select the face that
+remains after the round to support the original wall.
+A seam between named wall fragments becomes an
 analysis cut in the original parent parameter. The automatic transfer
 uses the contour coordinate preserved by the floor operation. Host
 identity, orientation, proximity, area, integrated normal and first moment
