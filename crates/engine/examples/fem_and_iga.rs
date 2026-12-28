@@ -28,7 +28,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .iter()
             .zip(&mesh.tri_face)
             .filter(|(_, t)| **t == tag)
-            .flat_map(|(t, _)| t.map(|i| f64::from(mesh.positions[i as usize][2])))
+            .flat_map(|(t, _)| t.map(|i| mesh.positions[i as usize][2]))
             .collect();
         let flat = z.iter().all(|v| (v - z[0]).abs() < 1e-6);
         eprintln!("{} {}", face.name, if flat { format!("z = {}", z[0]) } else { String::new() });

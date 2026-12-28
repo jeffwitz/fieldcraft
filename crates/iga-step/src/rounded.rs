@@ -15,6 +15,7 @@ const CLAMP_DEPTH: usize = 3;
 pub(super) struct Solution {
     geometry: Geometry,
     pub field: parents::Field,
+    pub bindings: Vec<Binding>,
     pub spacing: f64,
 }
 
@@ -29,28 +30,15 @@ impl Solution {
 
 // Filter by persistent identity first. Resolve fragments by oriented surface
 // witnesses, then compare the integrated area, vector area and first moment.
-fn regions(p: &Problem, body: &WideNurbsBody, g: &Geometry, tag: u32) -> Result<BTreeSet<usize>> {
+type Facet = [[f64; 3]; 3];
+fn regions(p: &Problem, g: &Geometry, tag: u32, candidates: &BTreeSet<usize>, facets: &[Facet]) -> Result<BTreeSet<usize>> {
     use verify::{cross, dot, norm, sub};
-    let op = owner(p.part, tag)?;
-    let surface = p.part.surface();
-    let facets: Vec<_> = surface
-        .triangles()
-        .iter()
-        .zip(surface.tri_face())
-        .filter(|(_, t)| **t == tag)
-        .map(|(t, _)| t.map(|i| surface.points()[i as usize]))
-        .collect();
     let mut ids = BTreeSet::new();
     let mut area = 0.;
     let mut vector = [0.; 3];
     let mut first = [0.; 3];
-    for (i, (face, w)) in g.faces.iter().zip(&body.boundary_regions).enumerate() {
-        let line = &w.lineage;
-        if line.field("operation_id").and_then(|v| v.text()) != Ok(op.as_str())
-            && !line.field("operation_ids").and_then(|v| v.items()).is_ok_and(|ids| ids.iter().any(|id| id.text() == Ok(op.as_str())))
-        {
-            continue;
-        }
+    for &i in candidates {
+        let face = g.faces.get(i).ok_or_else(|| refused("missing design region"))?;
         if face.samples.is_empty()
             || !face.samples.iter().all(|&(at, n)| {
                 let x = at.map(|d| d * MM);
@@ -68,7 +56,7 @@ fn regions(p: &Problem, body: &WideNurbsBody, g: &Geometry, tag: u32) -> Result<
             first[j] += face.first[j] * MM.powi(3);
         }
     }
-    verify::compare(p, tag, area, vector, first)?;
+    verify::compare_facets(p, tag, area, vector, first, facets.iter().copied())?;
     Ok(ids)
 }
 
@@ -77,8 +65,35 @@ type Selection = BTreeMap<u32, BTreeSet<usize>>;
 fn selected(p: &Problem, body: &WideNurbsBody, geometry: &Geometry, tags: BTreeSet<u32>) -> Result<Selection> {
     let mut groups = Selection::new();
     let mut owned = BTreeSet::new();
+    // One pass over the tessellation and one over design ownership.
+    // Repeated loads on a face use the same checked group.
+    let mut facets = BTreeMap::<u32, Vec<Facet>>::new();
+    let surface = p.part.surface();
+    for (tri, &tag) in surface.triangles().iter().zip(surface.tri_face()) {
+        if tags.contains(&tag) {
+            let [Some(a), Some(b), Some(c)] = tri.map(|i| surface.points().get(i as usize).copied()) else {
+                return Err(refused("missing surface vertex"));
+            };
+            facets.entry(tag).or_default().push([a, b, c]);
+        }
+    }
+    let mut owners = BTreeMap::<&str, BTreeSet<usize>>::new();
+    for (i, w) in body.boundary_regions.iter().enumerate() {
+        let line = &w.lineage;
+        if let Ok(id) = line.field("operation_id").and_then(|v| v.text()) {
+            owners.entry(id).or_default().insert(i);
+        }
+        if let Ok(ids) = line.field("operation_ids").and_then(|v| v.items()) {
+            for id in ids.iter().filter_map(|v| v.text().ok()) {
+                owners.entry(id).or_default().insert(i);
+            }
+        }
+    }
     for tag in tags {
-        let ids = regions(p, body, geometry, tag)?;
+        let op = owner(p.part, tag)?;
+        let candidates = owners.get(op.as_str()).ok_or_else(|| refused(format!("face {} has no native owner", p.part.face_name(tag))))?;
+        let triangles = facets.get(&tag).ok_or_else(|| refused("selected face has no surface facets"))?;
+        let ids = regions(p, geometry, tag, candidates, triangles)?;
         if !ids.is_disjoint(&owned) {
             return Err(refused("multiple face owners for a native boundary"));
         }
@@ -246,6 +261,7 @@ pub(super) fn try_solve(p: &Problem) -> Result<Option<Solved>> {
     let problem = study(p, &groups, depth)?;
     let field = parents::solve_study(&body, &problem).map_err(|e| refused(e.to_string()))?;
     check_integrals(&problem, &geometry, &field)?;
+    let bindings = transfer::bind(p, &geometry, &field, groups)?;
     let reactions = p.supports.iter().map(|bc| bc.face).zip(field.reactions.iter().copied()).collect();
     finish(
         p,
@@ -257,7 +273,7 @@ pub(super) fn try_solve(p: &Problem) -> Result<Option<Solved>> {
         field.applied,
         field.reaction,
         reactions,
-        Live::Parents(Solution { geometry, field, spacing: problem.spacing }),
+        Live::Parents(Solution { geometry, field, bindings, spacing: problem.spacing }),
     )
     .map(Some)
 }

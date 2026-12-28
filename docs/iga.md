@@ -2,7 +2,7 @@
 
 Experimental fork of FieldCraft 0.11.0 at e0652cf. The supplied FieldCraft
 prototype is adapted in this branch. The column solver stays in
-[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/2ac0f072cc24acf7e3b7ad13e0833803ea98173d/tools/column-elasticity).
+[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/64fdf39c72639978c1dd068da7bdfd740099dc30/tools/column-elasticity).
 
 ## Build in a fresh directory
 
@@ -10,7 +10,7 @@ Use the usual FieldCraft prerequisites. The helper fetches the pinned solver
 as a sibling of the checkout and refuses a different existing revision.
 
 ```sh
-git clone --branch capability/transverse-axis --single-branch https://github.com/jeffwitz/fieldcraft.git
+git clone --branch capability/face-transfer --single-branch https://github.com/jeffwitz/fieldcraft.git
 cd fieldcraft
 ./scripts/build-iga.sh --release
 ./target/release/fieldcraft
@@ -48,6 +48,59 @@ for the command regressions. They include an embedded study with two
 pocket walls fixed, unequal pressures, one force shared by two outer
 faces and gravity. The volume reference integrates the analytic pocket
 section through the four floor rounds.
+
+## CAD face to analysis map
+
+Use the existing CAD face selector to define a support or surface load.
+Both native volume options build a map for those active faces when solving.
+The Results panel shows the role, incident span count and control count
+per face. The same summary is available under `face_map` in the step reply.
+A face may own several patches or only part of one. Counts are unions
+within each face. Avoid adding counts across faces since they can share
+controls, spans and independent unknowns.
+
+To inspect the stored result without solving again use
+`results.iga.faces`. For example, on a solved step named Load:
+
+```json
+{"command":"results.iga.faces","params":{"step":"Load"}}
+```
+
+* Pass `face` to select one name from the returned list. With `region`
+  set to one of the returned IDs, the reply includes a `trace` with
+  parent ID, side, exact restricted domain in ascending tangent-axis order,
+  degrees, knot vectors and shape. All indices start at zero.
+* A span start s on an axis of degree p denotes the interval between knots
+  s+p and s+p+1. Intersect the two tangent intervals with the domain.
+  `controls` contains active parent-local indices with last axis fastest,
+  rational weights, control coordinates and solution coefficients.
+  A displacement coefficient generally differs from the field evaluated
+  at the control point. Use a physical probe for the latter.
+* `row` gives pairs of vector slot and multiplier. Slots below
+  `prescribed` refer to support translations in the order of the
+  `support` indices in the face list. The others refer to free vectors.
+  The same control can be constrained by a neighboring support. A free
+  vector can enter many rows. These slots and ranges belong to this
+  solution only.
+* A loaded control's `area` is the integral of its rational basis on
+  that restricted region. `vector_area` integrates the same basis times
+  the outward unit normal. For pressure, multiply the latter by minus
+  the pressure. For a prescribed total force multiply by the scalar
+  weight divided by the combined area of the load set. The solver applies
+  the transpose of the row transformation, including constrained reactions.
+  Supports without load integrals return null weights. All areas and
+  lengths in the reply use the project's display system.
+* If `trace.next` is non-null, pass it as `offset` for the same face and
+  region. Each page returns up to 128 spans and 128 controls. One list
+  can end earlier. Reopening a project or changing a step requires
+  a fresh solve. Obsolete results and mismatched face-region pairs
+  are refused.
+
+The adapter groups the selected host facets by tag and the native records
+by construction owner before checking orientation, proximity, area and
+moments. Facets are verification witnesses. The native parametric domains
+and actual analysis knots determine the transfer. No mapping is inferred
+from display nodes, a bare STEP or the mesh of another solver.
 
 ## Transverse bores on native parents
 

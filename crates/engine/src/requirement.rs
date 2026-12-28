@@ -114,6 +114,8 @@ pub enum Requirement {
     DisplacementResult,
     /// Stresses and reactions (static or explicit steps).
     StressResult,
+    /// A current native volume solution with its face transfer.
+    NativeFaceMap,
     /// A solved linear static step (stresses to linearise through a section).
     LinearStaticResult,
     /// A saved view.
@@ -156,6 +158,10 @@ impl Requirement {
         match self {
             Requirement::Design => s.design.is_some(),
             Requirement::IgaSource => s.iga_source_issue().is_none(),
+            Requirement::NativeFaceMap => s.result_steps().any(|(name, _)| {
+                s.latest_result(name)
+                    .is_some_and(|(r, current)| current && r.grid().and_then(|g| g.native.as_ref()).and_then(|n| n.face_bindings()).is_some())
+            }),
             Requirement::Geometry => s.design.is_some() || !s.surfaces.is_empty(),
             Requirement::Datum => !m.datums().is_empty(),
             Requirement::DatumPlane => m.datums().values().any(|d| d.plane().is_some()),
@@ -280,6 +286,7 @@ impl Requirement {
             Requirement::ModalResult => "a solved frequency, buckling or cavity step",
             Requirement::DisplacementResult => "a solved static, frequency, harmonic or explicit step",
             Requirement::StressResult => "a solved static or explicit step",
+            Requirement::NativeFaceMap => "a current IGA result on native volumes",
             Requirement::LinearStaticResult => "a solved linear static step",
             Requirement::SavedView => "a saved view",
             Requirement::Render => "a render",
@@ -340,7 +347,7 @@ impl Requirement {
             Requirement::InitialField => "model.initial_field.map",
             Requirement::Step => "model.step.create",
             Requirement::ActiveStep => "model.step.activate",
-            Requirement::Result => "solve.run",
+            Requirement::Result | Requirement::NativeFaceMap => "solve.run",
             Requirement::ExternalResults => "results.import.vtu",
             Requirement::AnimationSource => "results.import.vtu",
             Requirement::ResultsShown => "results.contour",

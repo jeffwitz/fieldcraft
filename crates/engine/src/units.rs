@@ -603,6 +603,16 @@ pub const REPLIES: &[(&str, &[(&str, Dim)])] = &[
     ),
     ("solve.static", STATIC),
     ("solve.static.grid", STATIC_GRID),
+    (
+        "results.iga.faces",
+        &[
+            ("/faces/*/area", Dim::Area),
+            ("/trace/controls/*/area", Dim::Area),
+            ("/trace/controls/*/vector_area", Dim::Area),
+            ("/trace/controls/*/point", Dim::Length),
+            ("/trace/controls/*/displacement_coefficient", Dim::Length),
+        ],
+    ),
     ("solve.static.iga", STATIC_IGA),
     ("mesh.iga", &[("/spacing", Dim::Length)]),
     ("solve.nonlinear", NONLINEAR),
@@ -1033,6 +1043,7 @@ const STATIC: &[(&str, Dim)] = &[
 
 /// The summary of a static step solved on the part's spline volumes.
 const STATIC_IGA: &[(&str, Dim)] = &[
+    ("/face_map/*/area", Dim::Area),
     ("/spacing", Dim::Length),
     ("/tolerance", Dim::Length),
     ("/max_displacement/value", Dim::Length),

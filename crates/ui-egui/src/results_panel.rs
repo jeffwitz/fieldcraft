@@ -833,6 +833,7 @@ fn rows(app: &mut ModelApp, plot: &Plot, ui: &mut egui::Ui, t: &Tokens) {
         }
     }
     if matches!(plot.result.kind(), Kind::Static(_)) {
+        iga_face_map(ui, plot);
         kit::divider(ui, "fc_results_reactions");
         ui.horizontal(|ui| {
             if kit::button(ui, "Reaction sums", kit::Button::Normal)
@@ -1691,6 +1692,34 @@ fn component_limits(ui: &mut egui::Ui, f: &FluidResult, units: &fieldcraft_model
             });
         }
     });
+}
+
+fn iga_face_map(ui: &mut egui::Ui, plot: &Plot) {
+    if plot.stale {
+        return;
+    }
+    let Some(links) = plot.result.grid().and_then(|g| g.native.as_ref()).and_then(|n| n.face_bindings()) else {
+        return;
+    };
+    kit::divider(ui, "fc_iga_face_map");
+    kit::text(ui, "IGA face map", kit::Text::Heading("fc_iga_face_map_title"));
+    let rows: Vec<_> = links
+        .iter()
+        .take(16)
+        .map(|b| {
+            vec![
+                b.name.clone(),
+                if b.support.is_some() { "Fixed".to_owned() } else { "Load".to_owned() },
+                b.spans.to_string(),
+                b.controls.to_string(),
+            ]
+        })
+        .collect();
+    crate::reply::text_table(ui, "fc_iga_face_counts", &["Face", "Use", "Spans", "Controls"], &rows);
+    if links.len() > rows.len() {
+        kit::status_line(ui, &format!("Showing {} of {}. Use results.iga.faces for all faces.", rows.len(), links.len()), kit::StatusTone::Dim);
+    }
+    kit::status_line(ui, "Controls can be shared across faces.", kit::StatusTone::Dim);
 }
 
 /// The reaction sums: per set and over the model, the force and the moment about the point, and

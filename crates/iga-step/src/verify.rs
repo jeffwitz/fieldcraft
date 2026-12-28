@@ -134,8 +134,8 @@ pub(super) fn group(problem: &Problem, face: u32, caps: Option<Vec<Cap>>, m: &Me
         for &(parent, _) in &caps {
             let s = m.sections.get(&parent).ok_or_else(|| refused("lost native cap measures"))?;
             area += s.area * MM * MM;
-            for d in 0..2 {
-                first[d] += s.first[d] * MM.powi(3);
+            for (component, moment) in first.iter_mut().zip(&s.first) {
+                *component += moment * MM.powi(3);
             }
         }
         vector[2] = area * sign;
@@ -159,15 +159,24 @@ pub(super) fn group(problem: &Problem, face: u32, caps: Option<Vec<Cap>>, m: &Me
 }
 
 pub(super) fn compare(problem: &Problem, face: u32, area: f64, vector: Point, first: Point) -> Result<()> {
+    let surface = problem.part.surface();
+    let triangles =
+        surface.triangles().iter().zip(surface.tri_face()).filter(|(_, tag)| **tag == face).map(|(tri, _)| tri.map(|k| surface.points()[k as usize]));
+    compare_facets(problem, face, area, vector, first, triangles)
+}
+
+pub(super) fn compare_facets(
+    problem: &Problem,
+    face: u32,
+    area: f64,
+    vector: Point,
+    first: Point,
+    triangles: impl Iterator<Item = [Point; 3]>,
+) -> Result<()> {
     let part = problem.part;
     let (facets, normal) = part.area(face);
-    let surface = part.surface();
     let mut host = [0.; 3];
-    for (tri, id) in surface.triangles().iter().zip(surface.tri_face()) {
-        if *id != face {
-            continue;
-        }
-        let [a, b, c] = tri.map(|k| surface.points()[k as usize]);
+    for [a, b, c] in triangles {
         let w = norm(cross(sub(b, a), sub(c, a))) / 6.;
         for d in 0..3 {
             host[d] += w * (a[d] + b[d] + c[d]);
@@ -245,8 +254,8 @@ pub(super) fn apply(problem: &Problem, groups: &BTreeMap<u32, Group>, bc: &mut C
                     }
                     Surface::Wall(id) => {
                         let v = bc.walls.entry(id).or_default();
-                        for i in 0..3 {
-                            v.traction[i] += t[i] / MPA;
+                        for (component, value) in v.traction.iter_mut().zip(t) {
+                            *component += value / MPA;
                         }
                         v.pressure += p / MPA;
                     }

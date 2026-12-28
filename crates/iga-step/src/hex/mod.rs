@@ -76,9 +76,8 @@ fn divisions(cells: &[Cell], x: &[V], scale: f64, h: f64) -> Check<Vec<usize>> {
                 }
             }
         }
-        for k in 0..2 {
-            let l = c.strip[k];
-            lens[l] = lengths[k].iter().copied().fold(lens[l], f64::max)
+        for (line, l) in lengths.into_iter().zip(c.strip) {
+            lens[l] = line.into_iter().fold(lens[l], f64::max)
         }
         let s = c.strip[2];
         lens[s] = lens[s].max(c.chart.z[1] - c.chart.z[0]);

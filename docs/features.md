@@ -6,7 +6,7 @@ Every entry is a toolbar button. **Ready** entries run their command; **coming s
 shown greyed with the roadmap milestone that brings them (ROADMAP.md). Scripts, the command line,
 the control channel and AI agents over MCP (docs/mcp.md) run the same commands.
 
-136 ready, 47 coming soon.
+138 ready, 47 coming soon.
 
 ## Geometry
 
@@ -42,6 +42,7 @@ the control channel and AI agents over MCP (docs/mcp.md) run the same commands.
 | Panel | Capability | Status | Command |
 |---|---|---|---|
 | Volume | Hex Mesh — Structured hex mesh of a body: automatic, or extruded, swept, revolved, mapped or decomposed (the Method drop-down) | ready | `mesh.hex.generate`, (`mesh.hex.mapped`), (`mesh.hex.detect`), (`mesh.hex.extrude`), (`mesh.hex.sweep`) |
+| Volume | Trivariate Hex20 — Conforming Hex20 from a single constructive design. Keeps geometry face sets. | ready | `mesh.hex.native` |
 | Volume | IGA Mesh — Select cubic IGA for a static step and set knot spacing and grading. Solve builds the spans. | ready | `mesh.iga` |
 | Volume | Tet Mesh — Generate Tet4 or Tet10 meshes with automatic or independent boundaries, or require shared Tet4 faces on selected planar CAD interfaces | ready | `mesh.tet.generate` |
 | Volume | Partitioned Mesh — One mesh of a partitioned part, a method per cell (hex, tet, or all hex as conforming blocks); cells joined across partitions, tet cells to hex cells through conforming pyramids | ready | `mesh.cells`, (`mesh.hex.blocks`) |
@@ -195,6 +196,7 @@ the control channel and AI agents over MCP (docs/mcp.md) run the same commands.
 | Panel | Capability | Status | Command |
 |---|---|---|---|
 | Values | Probe — Displacement, rotation, reaction and stress at nodes, element section forces, a mode shape, or an explicit field frame (or click the model) | ready | `solve.probe` |
+| Values | IGA Face Map — Selected CAD faces, incident spline spans and control coefficients | ready | `results.iga.faces` |
 | Values | Reactions — Reaction force and moment sums per set | ready | `results.reactions` |
 | Values | Free Body — Free-body forces across a cut | coming soon (M9) |  |
 | Values | Max / Min — The largest and smallest values of a field, located | coming soon (M9) |  |

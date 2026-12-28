@@ -51,7 +51,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         fieldcraft_iga_step::hex::graded(&design.history_script()?, size, &part, geom.volume, [geom.bbox_min, geom.bbox_max], tol, &refine)
             .map_err(EngineError::Params)?;
     let mut model = s.model.clone();
-    let cleared = super::replace::clear(&mut model, [shape.name.as_str()].into_iter());
+    let cleared = super::replace::clear(&mut model, [shape.name.as_str()]);
     let (base, first) = super::fresh_labels(&model, m.nodes.len(), m.elements.len())?;
     for (i, &point) in m.nodes.iter().enumerate() {
         model.set_node(base + i as u32, point)?;

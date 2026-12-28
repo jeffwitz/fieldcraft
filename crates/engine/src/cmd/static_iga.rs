@@ -104,7 +104,8 @@ impl Session {
 }
 
 fn run(s: &mut Session, p: &Value) -> Result<Value> {
-    let Some((reply, result)) = evaluate(s, p, &mut Vec::new(), Action::Solve)? else { unreachable!() };
+    let (reply, result) = evaluate(s, p, &mut Vec::new(), Action::Solve)?
+        .ok_or_else(|| crate::EngineError::Params("The IGA step returned no solution. Check its active faces and solve again.".into()))?;
     s.store_result(result);
     Ok(reply)
 }
@@ -218,6 +219,7 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
         "body": part.name(),
         "material": material_name,
         "volume_solver": if vertices.is_some() { "parents" } else { "columns" },
+        "face_map":solved.native.face_bindings().map(|links|super::iga_faces::summary(links,None)),
         "singular_span_vertices": vertices,
         "volumes": solved.volumes,
         "knot_spans": solved.spans,

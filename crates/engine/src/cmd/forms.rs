@@ -4715,6 +4715,12 @@ const DRIVEN_STEP: Field =
 pub const RESULTS_SPARAMETERS: &[Field] = &[DRIVEN_STEP];
 pub const RESULTS_PORT_MODES: &[Field] = &[DRIVEN_STEP];
 pub const RESULTS_FAR_FIELD: &[Field] = &[DRIVEN_STEP];
+pub const IGA_FACES: &[Field] = &[
+    SOLVED,
+    text("face", "CAD face").help("A face name from this result. Leave empty for the full selection."),
+    int("region", "Region", 0, 1_000_000_000).help("One of the region IDs listed for the face."),
+    int("offset", "Offset", 0, 1_000_000_000).help("Read the next page of controls and span starts."),
+];
 pub const REACTIONS: &[Field] = &[
     SOLVED,
     references("sets", "Sets", C::Set)

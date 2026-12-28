@@ -18,6 +18,7 @@ pub(crate) mod file;
 pub(crate) mod forms;
 mod geometry;
 mod hex;
+mod iga_faces;
 mod image;
 mod implicit_dynamic;
 mod initial;
@@ -341,6 +342,7 @@ pub static ALL: &[CommandSpec] = &[
     results::SLICE,
     results::SURFACE,
     results::STREAMLINES,
+    iga_faces::FACES,
     results::REACTIONS,
     fluid_measure::MEASURE,
     fluid_forces::FORCES,

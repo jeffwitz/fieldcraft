@@ -5,6 +5,8 @@
 //! Every number in and out is SI. The volumes and their solver work in mm, N and MPa.
 
 mod rounded;
+mod transfer;
+pub use transfer::{Binding, Coefficient, TracePage};
 mod verify;
 use std::collections::{BTreeMap, BTreeSet};
 

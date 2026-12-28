@@ -141,7 +141,7 @@ impl Grid {
         }
     }
     pub fn at(self, i: usize) -> f64 {
-        if i % 2 == 0 { self.knot(i / 2) } else { (self.knot(i / 2) + self.knot(i / 2 + 1)) / 2. }
+        if i.is_multiple_of(2) { self.knot(i / 2) } else { (self.knot(i / 2) + self.knot(i / 2 + 1)) / 2. }
     }
 }
 

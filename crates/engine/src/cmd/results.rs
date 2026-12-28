@@ -155,6 +155,7 @@ fn solved_list(s: &Session) -> String {
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Want {
     Any,
+    NativeFaces,
     /// Steps with modes: frequency, buckling and cavity.
     Modes,
     /// Steps with frames: explicit dynamics, fluid, nonlinear static (one per converged
@@ -170,7 +171,8 @@ pub(crate) enum Want {
 
 impl Want {
     fn fits(self, s: &Session, step: &str) -> bool {
-        s.latest_result(step).is_some_and(|(r, _)| match (self, r.kind()) {
+        s.latest_result(step).is_some_and(|(r, current)| match (self, r.kind()) {
+            (Want::NativeFaces, _) => current && r.grid().and_then(|g| g.native.as_ref()).and_then(|n| n.face_bindings()).is_some(),
             (Want::Mesh("results.path"), _) if r.grid().is_some_and(|g| g.native.is_some()) => true,
             (Want::Mesh(_), _) => r.on_mesh("").is_ok(),
             (Want::Any, _) | (Want::Frames | Want::Fluid, Kind::Fluid(_)) => true,
@@ -184,6 +186,7 @@ impl Want {
     fn name(self) -> &'static str {
         match self {
             Want::Any => "solved",
+            Want::NativeFaces => "current native IGA",
             Want::Modes => "frequency, buckling or cavity",
             Want::Frames => "explicit, fluid, nonlinear static or harmonic",
             Want::Fluid => "fluid",

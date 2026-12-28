@@ -149,7 +149,7 @@ pub(super) fn build(b: &Body) -> Check<(Vec<Cell>, usize)> {
     let mut base = vec![];
     let mut offset = vec![];
     let mut ns = 0;
-    for axes in m.chunks_exact(3) {
+    for axes in m.as_chunks::<3>().0 {
         base.push(n);
         n += axes.iter().map(Vec::len).product::<usize>();
         if n > 300_000 {

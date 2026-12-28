@@ -585,3 +585,44 @@ fn iga_native_cross_drill_with_world_loads() {
     let volume = 80. * end;
     check_native_balance(&mut s, volume, [13. - end, 17. - 0.25 * 800., 29. - 9810. * 2.7e-9 * volume]);
 }
+
+#[test]
+fn iga_native_face_map_tracks_analysis_and_rejects_stale_or_foreign_slots() {
+    let (_dir, mut s) = block(MM);
+    native_load_step(&mut s, "Block", "F1:-x", "F1:-y");
+    let step = json!({"step":"Combined"});
+    assert!(s.execute("results.iga.faces", &step).is_err());
+    let solve = s.execute("solve.run", &json!({})).unwrap();
+    let map = s.execute("results.iga.faces", &step).unwrap();
+    assert_eq!(map["faces"], solve["steps"][0]["summary"]["face_map"]);
+    let faces = map["faces"].as_array().unwrap();
+    assert_eq!(faces.len(), 4);
+    let load = faces.iter().find(|f| f["face"] == "F1:+x").unwrap();
+    assert!((load["area"].as_f64().unwrap() - 50.8 * 25.4).abs() < 1e-6);
+    let selected = |face: &str, region: &Value| json!({"step":"Combined","face":face,"region":region});
+    let id = &load["regions"][0];
+    let detail = s.execute("results.iga.faces", &selected("F1:+x", id)).unwrap();
+    let trace = &detail["trace"];
+    let terms = trace["controls"].as_array().unwrap();
+    let area: f64 = terms.iter().map(|t| t["area"].as_f64().unwrap()).sum();
+    assert!((area - 50.8 * 25.4).abs() < 1e-6);
+    assert_eq!(trace["spans"].as_array().unwrap().len(), 2);
+    assert_eq!(terms.len(), 20);
+    assert!(terms.iter().any(|c| c["row"][0][0].as_u64().unwrap() < 2));
+    assert!(terms.iter().any(|c| c["row"][0][0].as_u64().unwrap() >= 2));
+    assert!(s.execute("results.iga.faces", &selected("F1:-x", id)).is_err());
+    assert!(s.execute("results.iga.faces", &json!({"face":"absent"})).is_err());
+    let fixed = faces.iter().find(|f| f["face"] == "F1:-y").unwrap();
+    assert_eq!(fixed["free_vectors"], 0);
+    let clamp = s.execute("results.iga.faces", &selected("F1:-y", &fixed["regions"][0])).unwrap();
+    assert!(clamp["trace"]["controls"][0]["area"].is_null());
+    let mut invalid = selected("F1:+x", id);
+    invalid["offset"] = json!(999);
+    assert!(s.execute("results.iga.faces", &invalid).is_err());
+    s.execute("mesh.iga", &json!({"step":"Combined","spacing":18,"resolve":"native_uniform"})).unwrap();
+    assert!(s.execute("results.iga.faces", &step).is_err());
+    s.execute("solve.run", &json!({})).unwrap();
+    let updated = s.execute("results.iga.faces", &json!({"step":"Combined","face":"F1:+x"})).unwrap();
+    assert_eq!(updated["faces"][0]["spans"], 6);
+    assert_eq!(updated["faces"][0]["controls"], 30);
+}
