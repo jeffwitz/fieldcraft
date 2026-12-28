@@ -241,20 +241,8 @@ pub(super) fn try_solve(p: &Problem) -> Result<Option<Solved>> {
         Grading::Clamps | Grading::NativeClamps => CLAMP_DEPTH,
         _ => return Err(refused("native volumes support Uniform or Clamps grading")),
     };
-    let (frame, source) = ColumnFrame::align(&source).map_err(refused)?;
-    if edit.is_some() && frame != ColumnFrame::default() {
-        return Err(refused("a transverse floor finish needs world-space edge selection"));
-    }
-    let mut volumes = Volumes::build(&source.to_string()).map_err(refused)?;
-    // The edit retains the order of the original faces and appends the
-    // blend. Transfer seams in the straight generator before rolling it.
     let tags = p.supports.iter().map(|bc| bc.face).chain(p.loads.iter().flatten().filter_map(verify::face)).collect();
-    let cuts = hex::seams::in_frame(frame, &volumes, p.part, Some(&tags), p.tolerance).map_err(refused)?;
-    if let Some(edit) = edit {
-        volumes = volumes.with_floor_round(&edit).map_err(refused)?;
-    }
-    volumes = volumes.with_wall_cuts(cuts).map_err(refused)?;
-    let body = volumes.into_world(frame);
+    let body = native_body(p, source, edit, &tags)?;
     let geometry = Geometry::new(&body, ORDER).map_err(|e| refused(e.to_string()))?;
     verify::geometry(p, geometry.volume, &geometry.boundary)?;
     let groups = selected(p, &body, &geometry, tags)?;
@@ -277,4 +265,28 @@ pub(super) fn try_solve(p: &Problem) -> Result<Option<Solved>> {
         Live::Parents(Solution { geometry, field, bindings, spacing: problem.spacing }),
     )
     .map(Some)
+}
+
+fn native_body(p: &Problem, source: solidcraft_trivariate::json::Json, edit: Option<FloorRound>, tags: &BTreeSet<u32>) -> Result<WideNurbsBody> {
+    if let Some(body) = solidcraft_trivariate::section_patches::solidcraft_columns::separated(&source).map_err(refused)? {
+        if edit.is_some() {
+            return Err(refused("a finish spanning multiple tool frames requires world-space selection"));
+        }
+        // The traces are already in world space. As for single-frame models,
+        // refuse any selected split face without a complete verified cover.
+        return Ok(body);
+    }
+    let (frame, source) = ColumnFrame::align(&source).map_err(refused)?;
+    if edit.is_some() && frame != ColumnFrame::default() {
+        return Err(refused("a transverse floor finish needs world-space edge selection"));
+    }
+    let mut volumes = Volumes::build(&source.to_string()).map_err(refused)?;
+    // The edit retains the order of the original faces and appends the
+    // blend. Transfer seams in the straight generator before rolling it.
+    let cuts = hex::seams::in_frame(frame, &volumes, p.part, Some(tags), p.tolerance).map_err(refused)?;
+    if let Some(edit) = edit {
+        volumes = volumes.with_floor_round(&edit).map_err(refused)?;
+    }
+    volumes = volumes.with_wall_cuts(cuts).map_err(refused)?;
+    Ok(volumes.into_world(frame))
 }

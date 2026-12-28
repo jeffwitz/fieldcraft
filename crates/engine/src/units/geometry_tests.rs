@@ -684,3 +684,49 @@ fn iga_native_named_stock_and_pocket_finishes() {
         assert!(r["strain_energy"].as_f64().unwrap() > 0.);
     }
 }
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn iga_native_separated_tool_frames() {
+    let pi = std::f64::consts::PI;
+    for (file, volume, load) in [
+        (include_str!("../../tests/data/h_deux_dir_separes.json"), 60. * 40. * 30. - pi * 25. * 70., 1200.),
+        (include_str!("../../tests/data/h_equerre_2dir.json"), (60. + 32.) * 40. * 8. - pi * (25. + 36.) * 8., 320.),
+        (include_str!("../../tests/data/h_croises.json"), 0., 0.),
+    ] {
+        let input: Value = serde_json::from_str(file).unwrap();
+        let (_dir, mut s) = design(input["script"]["commands"].clone());
+        native_load_step(&mut s, "Body1", "F1:-z", "F1:-y");
+        s.execute("model.step.edit", &json!({"name":"Combined","loads":["PX"],"boundary_conditions":["HoldX"]})).unwrap();
+        let reply = s.execute("solve.run", &json!({}));
+        if load == 0. {
+            assert!(reply.unwrap_err().to_string().contains("no clear stock plane"));
+            continue;
+        }
+        let reply = reply.unwrap();
+        let r = &reply["steps"][0]["summary"];
+        assert_eq!(r["volume_solver"], "parents");
+        assert!((r["reaction_total"][0].as_f64().unwrap() - load).abs() < 1e-5, "{r}");
+        assert!((r["volume"].as_f64().unwrap() - volume).abs() < 1e-4, "{r}");
+        assert!(r["strain_energy"].as_f64().unwrap() > 0.);
+    }
+}
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn iga_native_stepped_bore_loads() {
+    let source: Value = serde_json::from_str(include_str!("../../tests/data/v_lamage.json")).unwrap();
+    let (_dir, mut s) = design(source["script"]["commands"].clone());
+    native_load_step(&mut s, "Body1", "F1:-x", "F1:-y");
+    for (name, face, magnitude) in [("Bore", "F2:side", 1.), ("Seat", "F3:side", 2.)] {
+        s.execute("model.set.create", &json!({"name":name,"geometry":[{"body":"Body1","face":face}]})).unwrap();
+        s.execute("model.load.create", &json!({"name":name,"type":"pressure","set":name,"magnitude":magnitude})).unwrap();
+    }
+    s.execute("model.step.edit", &json!({"name":"Combined","loads":["Bore","Seat"],"boundary_conditions":["HoldY"]})).unwrap();
+    s.execute("mesh.iga", &json!({"step":"Combined","spacing":8,"resolve":"native_clamps"})).unwrap();
+    let reply = s.execute("solve.run", &json!({})).unwrap();
+    let r = &reply["steps"][0]["summary"];
+    eprintln!("bore {r}");
+    assert_eq!(r["volume_solver"], "parents");
+    assert!(r["strain_energy"].as_f64().unwrap() > 0.);
+}

@@ -102,7 +102,7 @@ from display nodes, a bare STEP or the mesh of another solver.
 
 ## Transverse bores on native parents
 
-Use either native option above. Axis-aligned boxes and parallel cylinder
+Use a native option above. Axis-aligned boxes and parallel cylinder
 tools can be drawn along X, Y or Z in either direction. A single active
 tool direction determines the construction frame. Suppressed tools are
 ignored. Match topological seams in that frame. Evaluate geometry checks,
@@ -110,7 +110,13 @@ named face selection, supports, forces, pressure and gravity in the original
 world frame. Through and blind walls still require complete matching regions.
 Mesh-only and history-free geometry stay ineligible.
 
-Oblique bores, two distinct active cylinder axes, transverse floor edits
+With two signed Cartesian directions the native route can also join two
+subhistories on a clear plane through rectangular stock. The solids keep
+the original feature IDs. The stock boundary on the internal plane is
+removed, and every new interface is checked in exact arithmetic. Select
+whole faces as usual. A split face that cuts through a native trace refuses.
+The stock can include a local box extension on either side. Intersecting
+bores, oblique bores, transverse floor edits
 and transverse sketch histories remain unsupported. The original column
 solver and the Hex20 generator still require their existing vertical frame.
 To exercise a stored native step with the bore clamped, run
