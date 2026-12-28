@@ -1,7 +1,7 @@
 # Static analysis on spline volumes
 
 Experimental fork of FieldCraft 0.11.0 at e0652cf. The IGA adapter lives in the personal fork. The spline solver stays in
-[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/fc21a402f6cffa5fe44fe428f755462162c464c2/tools/column-elasticity).
+[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/ad398cafaa02f4b52c1393e0fd652b3a3ef624c9/tools/column-elasticity).
 
 ## Build in a fresh directory
 
