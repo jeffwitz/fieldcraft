@@ -10,7 +10,7 @@ Use the usual FieldCraft prerequisites. The helper fetches the pinned solver
 as a sibling of the checkout and refuses a different existing revision.
 
 ```sh
-git clone --branch capability/floor-finish-history --single-branch https://github.com/jeffwitz/fieldcraft.git
+git clone --branch main --single-branch https://github.com/jeffwitz/fieldcraft.git
 cd fieldcraft
 ./scripts/build-iga.sh --release
 ./target/release/fieldcraft
