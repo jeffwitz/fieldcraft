@@ -23,6 +23,7 @@ pub const DEGREE: usize = 3;
 /// A host face and the caps found on it agree in area within this part of it: the host's is
 /// that of its facets.
 const SAME_AREA: f64 = 5e-3;
+const FORCE_BALANCE: f64 = 1e-8;
 
 pub struct Problem<'a> {
     pub part: &'a Part,
@@ -174,6 +175,11 @@ fn caps(part: &Part, exposed: &[Exposed], face: u32) -> Result<(Vec<Cap>, f64)> 
     Ok((found, sign))
 }
 
+/// Check the extra parent restrictions without building analysis volumes.
+pub fn check_parent_supports(history: &str, resolve: Grading, supports: &[Support]) -> Result<()> {
+    rounded::check_route(history, resolve, supports)
+}
+
 /// Inspect the active geometry sets before building the spline volumes.
 pub fn check_selections(part: &Part, supports: &[Support], loads: &[Vec<Load>], resolve: bool) -> Result<()> {
     let loaded: BTreeSet<_> = loads.iter().flatten().filter_map(verify::face).collect();
@@ -261,7 +267,7 @@ pub fn solve(problem: &Problem) -> Result<Solved> {
     let (expected, size) = verify::apply(problem, &groups, &mut conditions, prepared.measures().volume)?;
     let field = prepared.solve(material.young / MPA, material.poisson, &conditions).map_err(refused)?;
     let applied = field.applied();
-    if applied.iter().zip(expected).any(|(a, e)| (a - e).abs() > 1e-8 * size) {
+    if applied.iter().zip(expected).any(|(a, e)| (a - e).abs() > FORCE_BALANCE * size) {
         return Err(refused("native load integral does not match the selected force"));
     }
     let mut reactions: BTreeMap<u32, [f64; 3]> = BTreeMap::new();

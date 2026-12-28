@@ -16,6 +16,39 @@ cd fieldcraft
 ./target/release/fieldcraft
 ```
 
+## Native volumes with several supports and loads
+
+Choose **Native volumes · uniform** or **Native volumes · clamp edges**
+(`native_uniform` or `native_clamps`). Supported terminal floor finishes
+also select the parent solver with `uniform` or `clamps`. Check
+`volume_solver` in the reply for `parents`. The table below describes the
+original column solver on sharp designs.
+
+* Restrain any number of whole faces, including adjoining faces. All
+  three translations must be zero on each. Multiple face sets and
+  several active boundary conditions are allowed. A shared constrained
+  coefficient contributes to one reaction, in face tag order. Use the
+  sum for a group of touching restraints. `results.reactions` reports
+  discrete forces by face or set. Support moments are unavailable.
+* Activate independent pressures, global tractions, total forces and
+  gravity on the same static step. A positive pressure acts inward.
+  A total force applies once across all faces in its set, distributed
+  by integrated native area. Loads can overlap each other. Gravity
+  acts on the whole body and requires positive density.
+* Keep the same whole-face restrictions as for columns. A load on
+  a clamped face, a partial or nonzero prescribed translation, a
+  per-node force, an ambiguous selection or a missing load refuses
+  this solve. Zero applied work also refuses. No method fallback.
+* Solve checks the complete geometry and each selected region, including
+  the force and moment of each surface load. Resolve the study again
+  after reopening a project. No local stress qualification is implied.
+
+Run `cargo test --locked -p fieldcraft-engine --lib iga_native_load`
+for the command regressions. They include an embedded study with two
+pocket walls fixed, unequal pressures, one force shared by two outer
+faces and gravity. The volume reference integrates the analytic pocket
+section through the four floor rounds.
+
 ## Which geometry enables IGA?
 
 A standalone B-rep supplies selectable CAD faces for the FEM and grid

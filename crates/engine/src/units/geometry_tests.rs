@@ -461,3 +461,114 @@ fn native_hex_grade_follows_the_step_and_rejects_bad_depths() {
         }
     }
 }
+
+// The same model commands feed the desktop, stored Solve and one-off IGA.
+// The block has unequal end areas, so duplicating the pull on both faces
+// or applying one pressure to both faces cannot satisfy the force check.
+fn native_load_step(s: &mut Session, body: &str, x: &str, y: &str) {
+    let mut run = |cmd, p: Value| s.execute(cmd, &p).unwrap();
+    run("model.set.create", json!({"name":"Part","geometry":[{"body":body}]}));
+    for (name, face) in [("X", x), ("Y", y), ("End", "F1:+x"), ("Back", "F1:+y")] {
+        run("model.set.create", json!({"name":name,"geometry":[{"body":body,"face":face}]}));
+    }
+    run("model.set.create", json!({"name":"Both","geometry":[{"body":body,"face":"F1:+x"},{"body":body,"face":"F1:+y"}]}));
+    run("model.material.create", json!({"name":"Alloy","elastic":{"type":"isotropic","young":70000,"poisson":0.33},"density":2.7e-9}));
+    run("model.section.create", json!({"name":"Solid","set":"Part","material":"Alloy","kind":{"type":"solid"}}));
+    for name in ["X", "Y"] {
+        run("model.boundary_condition.create", json!({"name":format!("Hold{name}"),"target":{"set":name},"type":"fixed"}));
+    }
+    run("model.load.create", json!({"name":"PX","type":"pressure","set":"End","magnitude":1.0}));
+    run("model.load.create", json!({"name":"PY","type":"pressure","set":"Back","magnitude":0.25}));
+    run("model.load.create", json!({"name":"Pull","type":"force","target":{"set":"Both"},"vector":[13,17,29],"distribution":"total"}));
+    run("model.load.create", json!({"name":"Weight","type":"gravity","acceleration":[0,0,-9810]}));
+    run(
+        "model.step.create",
+        json!({"name":"Combined","procedure":{"type":"static"},"boundary_conditions":["HoldX","HoldY"],"loads":["PX","PY","Pull","Weight"]}),
+    );
+    run("mesh.iga", json!({"step":"Combined","spacing":30,"resolve":"native_uniform"}));
+}
+
+fn check_native_balance(s: &mut Session, volume: f64, expected: [f64; 3]) {
+    let check = s.execute("model.check", &json!({})).unwrap();
+    assert_eq!(check["ready"], true, "{check}");
+    let result = s.execute("solve.run", &json!({})).unwrap();
+    let r = &result["steps"][0]["summary"];
+    assert_eq!(r["volume_solver"], "parents");
+    assert!((r["volume"].as_f64().unwrap() - volume).abs() < 1e-5, "{r}");
+    assert!(r["strain_energy"].as_f64().unwrap() > 0.);
+    let by_set = s.execute("results.reactions", &json!({"step":"Combined","sets":["X","Y"]})).unwrap();
+    assert_eq!(r["reactions"].as_array().unwrap().len(), 2);
+    assert_eq!(by_set["total"]["faces"], 2);
+    let mut sum = [0.; 3];
+    for set in by_set["sets"].as_array().unwrap() {
+        assert_eq!(set["faces"], 1);
+        let force: [f64; 3] = serde_json::from_value(set["force"].clone()).unwrap();
+        assert!(force.iter().any(|f| f.abs() > 1e-6));
+        for (total, f) in sum.iter_mut().zip(force) {
+            *total += f;
+        }
+    }
+    for (i, f) in expected.into_iter().enumerate() {
+        assert!((r["applied_total"][i].as_f64().unwrap() - f).abs() < 1e-6, "{r}");
+        assert!((r["reaction_total"][i].as_f64().unwrap() + f).abs() < 1e-6, "{r}");
+        assert!((sum[i] + f).abs() < 1e-6, "{by_set}");
+    }
+}
+
+#[test]
+fn iga_native_load_sets_and_activation() {
+    let (_dir, mut s) = block(MM);
+    native_load_step(&mut s, "Block", "F1:-x", "F1:-y");
+    let volume = 101.6 * 50.8 * 25.4;
+    let weight = -9810. * 2.7e-9 * volume;
+    check_native_balance(&mut s, volume, [13. - 50.8 * 25.4, 17. - 0.25 * 101.6 * 25.4, 29. + weight]);
+    s.execute("model.load.create", &json!({"name":"Shear","type":"traction","set":"End","vector":[0,0.5,0]})).unwrap();
+    s.execute("model.step.edit", &json!({"name":"Combined","loads":["Shear","PX"]})).unwrap();
+    check_native_balance(&mut s, volume, [-50.8 * 25.4, 0.5 * 50.8 * 25.4, 0.]);
+    s.execute("model.step.edit", &json!({"name":"Combined","loads":["Weight"]})).unwrap();
+    let direct = s.execute("solve.static.iga", &json!({"step":"Combined","spacing":40,"resolve":"native_uniform"})).unwrap();
+    assert_eq!(direct["volume_solver"], "parents");
+    assert!((direct["applied_total"][2].as_f64().unwrap() - weight).abs() < 1e-8);
+}
+
+#[test]
+fn iga_native_load_set_refusals() {
+    let (_dir, mut s) = block(MM);
+    native_load_step(&mut s, "Block", "F1:-x", "F1:-y");
+    s.execute("model.boundary_condition.create", &json!({"name":"Roller","target":{"set":"Y"},"type":"frictionless"})).unwrap();
+    s.execute("model.load.create", &json!({"name":"Overlap","type":"pressure","set":"X","magnitude":1})).unwrap();
+    s.execute("model.load.create", &json!({"name":"Nodal","type":"force","target":{"set":"End"},"vector":[1,2,3],"distribution":"per_node"}))
+        .unwrap();
+    for (bc, load, reason) in
+        [("Roller", "Pull", "full zero displacement"), ("HoldY", "Overlap", "fully prescribed"), ("HoldY", "Nodal", "every node")]
+    {
+        s.execute("model.step.edit", &json!({"name":"Combined","loads":[load],"boundary_conditions":["HoldX",bc]})).unwrap();
+        let check = s.execute("model.check", &json!({})).unwrap();
+        assert_eq!(check["ready"], false, "{check}");
+        let before = json!(s.model.steps());
+        let n = s.journal.len();
+        let err = s.execute("solve.run", &json!({})).unwrap_err();
+        assert!(err.to_string().contains(reason), "{err}");
+        assert_eq!(before, json!(s.model.steps()));
+        assert_eq!(n, s.journal.len());
+    }
+}
+
+#[test]
+fn iga_native_load_sets_reopen_four_floor_rounds() {
+    let (dir, mut s) = design(json!([
+        {"command":"timeline.add","params":{"feature":{"type":"box","corner":[0,0,0],"length":"80","width":"50","height":"10","operation":"new_body","id":1,"name":"F1","body_names":["Body1"]}}},
+        {"command":"timeline.add","params":{"feature":{"type":"box","corner":[20,15,4],"length":"40","width":"20","height":"6","operation":"cut","id":2,"name":"F2","body_names":["Body1"]}}},
+        {"command":"solid.fillet","params":{"body":"Body1","edges":[[20,25,4],[60,25,4],[40,15,4],[40,35,4]],"radius":"2 mm","tangent_chain":true}}
+    ]));
+    native_load_step(&mut s, "Body1", "F2:-x", "F2:-y");
+    let path = dir.path().join("pocket.fc");
+    s.execute("file.save_as", &json!({"path":path,"geometry":"embed"})).unwrap();
+    let mut reopened = Session::default();
+    reopened.execute("file.open", &json!({"path":path})).unwrap();
+    // In the bottom two mm the pocket section is (40-2d)(20-2d),
+    // where d = R - sqrt(R²-h²) at depth h below the tangency.
+    let pi = std::f64::consts::PI;
+    let volume = 80. * 50. * 10. - 40. * 20. * 6. + 120. * 4. * (1. - pi / 4.) - 4. * 8. * (5. / 3. - pi / 2.);
+    check_native_balance(&mut reopened, volume, [13. - 500., 17. - 200., 29. - 9810. * 2.7e-9 * volume]);
+}

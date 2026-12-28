@@ -18,7 +18,7 @@ use crate::{CommandKind, CommandSpec, Result, Session, StepResult};
 pub const STATIC_IGA: CommandSpec = CommandSpec {
     id: "solve.static.iga",
     label: "Solve Static IGA",
-    params: r#"{"step": "Load", "body": "Bracket", "spacing": 4.0, "resolve": "uniform", "tolerance": 0.005, "at": [[0, 0, 0]]} — solves a linear static step (the only one when `step` is left out) for one body of the open design (the only one when `body` is left out) with no mesh, on the spline volumes the design's own features make: cubic in displacement, with knots `spacing` apart (a twenty-fourth of the bounding-box diagonal when left out). Set `resolve` to `"clamps"` at fixed face edges, `"reentrant"` at inside corners, `"edges"` for both or `"steps"` at a loaded shoulder. The material, the step, its supports and its loads are the model's, as solve.static.grid reads them. Select whole horizontal or vertical planes or axial cylinders. Fixed supports, axis components, planar symmetry, frictionless planes, pressure, traction, total force and gravity are supported. Loaded-step grading requires upper caps at one elevation. `tolerance` is that of the triangles the result is drawn on. Returns the `volumes`, the `unknowns`, the largest displacement and von Mises stress with where they are, the reaction of every supported face, the applied and reaction totals, the `volume`, the strain energy and the `points` read. The result is kept as the step's: the results display draws it, and solve.probe, results.reactions and results.export.csv read it; the model file does not keep it"#,
+    params: r#"{"step": "Load", "body": "Bracket", "spacing": 4.0, "resolve": "uniform", "tolerance": 0.005, "at": [[0, 0, 0]]} — solves a linear static step (the only one when `step` is left out) for one body of the open design (the only one when `body` is left out) with no mesh, on the spline volumes the design's own features make: cubic in displacement, with knots `spacing` apart (a twenty-fourth of the bounding-box diagonal when left out). Set `resolve` to `"clamps"` at fixed face edges, `"reentrant"` at inside corners, `"edges"` for both or `"steps"` at a loaded shoulder. The material, the step, its supports and its loads are the model's, as solve.static.grid reads them. Select whole horizontal or vertical planes or axial cylinders. Fixed supports, axis components, planar symmetry, frictionless planes, pressure, traction, total force and gravity are supported. Native volumes (native_uniform or native_clamps, also uniform or clamps on supported floor finishes) require full zero displacement on each support face. Loaded-step grading requires upper caps at one elevation. `tolerance` is that of the triangles the result is drawn on. Returns the `volumes`, the `unknowns`, the largest displacement and von Mises stress with where they are, the reaction of every supported face, the applied and reaction totals, the `volume`, the strain energy and the `points` read. The result is kept as the step's: the results display draws it, and solve.probe, results.reactions and results.export.csv read it; the model file does not keep it"#,
     form: Some(super::forms::SOLVE_STATIC_IGA),
     kind: CommandKind::Model,
     requires: &[Requirement::IgaSource, Requirement::Material, Requirement::Section, Requirement::Step],
@@ -33,7 +33,7 @@ use fieldcraft_model::{
 pub const MESH_IGA: CommandSpec = CommandSpec {
     id: "mesh.iga",
     label: "IGA Mesh",
-    params: r#"{"step":"Load","spacing":4.0,"resolve":"uniform"} — select cubic IGA and save its target knot spacing and grading on a static step. Use native_uniform or native_clamps for the parent solver with one fixed face and one pressure. Omit spacing for automatic sizing. Grading choices are uniform, steps, clamps, reentrant and edges. Solve builds the spans without changing the design or a FEM mesh."#,
+    params: r#"{"step":"Load","spacing":4.0,"resolve":"uniform"} — select cubic IGA and save its target knot spacing and grading on a static step. Use native_uniform or native_clamps for native volumes with fully fixed faces and any combination of pressures, tractions, total forces and gravity. Omit spacing for automatic sizing. Grading choices are uniform, steps, clamps, reentrant and edges. Solve builds the spans without changing the design or a FEM mesh."#,
     form: Some(super::forms::MESH_IGA),
     kind: CommandKind::Model,
     requires: &[Requirement::IgaSource, Requirement::Step],
@@ -156,6 +156,7 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
     fieldcraft_iga_step::check_selections(&part, &supports, &loads, resolve == Grading::Steps)?;
     let history = design.history_script()?;
     if action == Action::CheckFaces {
+        fieldcraft_iga_step::check_parent_supports(&history, resolve, &supports)?;
         return Ok(None);
     }
     let measured = shape.measure()?;
