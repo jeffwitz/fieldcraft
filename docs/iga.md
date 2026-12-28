@@ -1,7 +1,7 @@
 # Static analysis on spline volumes
 
 Experimental fork of FieldCraft 0.11.0 at e0652cf. The IGA adapter lives in the personal fork. The spline solver stays in
-[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/197a2090eea08ec457c20097246609aa0f5ac96f/tools/column-elasticity).
+[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/fc21a402f6cffa5fe44fe428f755462162c464c2/tools/column-elasticity).
 
 ## Build in a fresh directory
 
@@ -49,10 +49,27 @@ pocket walls fixed, unequal pressures, one force shared by two outer
 faces and gravity. The volume reference integrates the analytic pocket
 section through the four floor rounds.
 
+## Terminal edge treatments on native parents
+
+Keep both named faces and the point on the edge in SolidCraft history.
+The native adapter can replay a whole straight stock edge, vertical
+profile corners followed by a floor finish, and a single finish along
+connected coplanar floors or at the foot of a cylindrical boss. Other
+recesses must clear the band. The named support and active wall must
+match the same connected chain. Changing a name, losing the witness
+or adding an unsupported crossing can invalidate the construction.
+
+Run this group to include the heavier command tests for both the
+history and its loaded static step.
+
+```sh
+cargo test --locked -p fieldcraft-engine --lib iga_native_ -- --include-ignored --test-threads=1
+```
+
 ## CAD face to analysis map
 
 Use the existing CAD face selector to define a support or surface load.
-Both native volume options build a map for those active faces when solving.
+All native volume options build a map for those active faces when solving.
 The Results panel shows the role, incident span count and control count
 per face. The same summary is available under `face_map` in the step reply.
 A face may own several patches or only part of one. Counts are unions

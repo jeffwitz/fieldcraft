@@ -732,3 +732,29 @@ fn iga_native_stepped_bore_loads() {
     assert!((energy - 0.2059).abs() < 0.0005, "{r}");
     eprintln!("Native shoulder energy {energy}, unknowns {}", r["unknowns"]);
 }
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn iga_native_connected_cap_finishes() {
+    // At height s in the unit round the wall offset is
+    // 1 - sqrt(1 - (1 - s)^2). Integrate its first and second powers.
+    let pi = std::f64::consts::PI;
+    let a = 1. - pi / 4.;
+    let square = 5. / 3. - pi / 2.;
+    for (source, volume) in [
+        (include_str!("../../tests/data/bossage_R1.json"), 40000. + 512. * pi + pi * (16. * a + square)),
+        (include_str!("../../tests/data/deux_poches_2_profondeurs_R1.json"), 36000. + 20. * a),
+        (include_str!("../../tests/data/poche_L_R1.json"), 34264. + 160. * a - 4. * square),
+    ] {
+        let input: Value = serde_json::from_str(source).unwrap();
+        let (_dir, mut s) = design(input["script"]["commands"].clone());
+        native_load_step(&mut s, "Body1", "F1:-x", "F1:-y");
+        s.execute("model.step.edit", &json!({"name":"Combined","loads":["PY"],"boundary_conditions":["HoldX"]})).unwrap();
+        let reply = s.execute("solve.run", &json!({})).unwrap();
+        let r = &reply["steps"][0]["summary"];
+        assert_eq!(r["volume_solver"], "parents");
+        assert!((r["reaction_total"][1].as_f64().unwrap() - 200.).abs() < 1e-5, "{r}");
+        assert!((r["volume"].as_f64().unwrap() - volume).abs() < 1e-4, "{r}");
+        assert!(r["strain_energy"].as_f64().unwrap() > 0.);
+    }
+}
