@@ -218,6 +218,8 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
         "method": "iga", "solved_by": "IGA",
         "body": part.name(),
         "material": material_name,
+        "construction":solved.construction,
+        "profile_bound_mm":solved.profile_bound_mm,
         "volume_solver": if vertices.is_some() { "parents" } else { "columns" },
         "face_map":solved.native.face_bindings().map(|links|super::iga_faces::summary(links,None)),
         "singular_span_vertices": vertices,

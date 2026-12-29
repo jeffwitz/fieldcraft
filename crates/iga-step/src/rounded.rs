@@ -6,7 +6,7 @@ use fieldcraft_mesh::tet::geometry::closest_on_triangle;
 use solidcraft_trivariate::{
     json::parse,
     nurbs_body::WideNurbsBody,
-    section_patches::{floor_history::FloorRound, solidcraft_columns::ColumnFrame},
+    section_patches::{floor_history::FloorRound, solidcraft_columns::Construction},
 };
 
 const ORDER: usize = 8;
@@ -242,7 +242,9 @@ pub(super) fn try_solve(p: &Problem) -> Result<Option<Solved>> {
         _ => return Err(refused("select native_uniform, native_clamps or native_edges for native volumes")),
     };
     let tags = p.supports.iter().map(|bc| bc.face).chain(p.loads.iter().flatten().filter_map(verify::face)).collect();
-    let body = native_body(p, source, edit, &tags)?;
+    let plan = Construction::from_operations(source, edit).map_err(refused)?;
+    let (route, bound) = plan.description();
+    let body = native_body(p, plan, &tags)?;
     let geometry = Geometry::new(&body, ORDER).map_err(|e| refused(e.to_string()))?;
     verify::geometry(p, geometry.volume, &geometry.boundary)?;
     let groups = selected(p, &body, &geometry, tags)?;
@@ -252,7 +254,7 @@ pub(super) fn try_solve(p: &Problem) -> Result<Option<Solved>> {
     check_integrals(&problem, &geometry, &field)?;
     let bindings = transfer::bind(p, &geometry, &field, groups)?;
     let reactions = p.supports.iter().map(|bc| bc.face).zip(field.reactions.iter().copied()).collect();
-    finish(
+    let mut result = finish(
         p,
         field.parents,
         field.free,
@@ -263,23 +265,17 @@ pub(super) fn try_solve(p: &Problem) -> Result<Option<Solved>> {
         field.reaction,
         reactions,
         Live::Parents(Solution { geometry, field, bindings, spacing: problem.spacing }),
-    )
-    .map(Some)
+    )?;
+    result.construction = route;
+    result.profile_bound_mm = bound;
+    Ok(Some(result))
 }
 
-fn native_body(p: &Problem, source: solidcraft_trivariate::json::Json, edit: Option<FloorRound>, tags: &BTreeSet<u32>) -> Result<WideNurbsBody> {
-    if let Some(body) = solidcraft_trivariate::section_patches::solidcraft_columns::separated(&source).map_err(refused)? {
-        if edit.is_some() {
-            return Err(refused("a finish spanning multiple tool frames requires world-space selection"));
-        }
-        // The traces are already in world space. As for single-frame models,
-        // refuse any selected split face without a complete verified cover.
-        return Ok(body);
-    }
-    let (frame, source) = ColumnFrame::align(&source).map_err(refused)?;
-    if edit.is_some() && frame != ColumnFrame::default() {
-        return Err(refused("a transverse floor finish needs world-space edge selection"));
-    }
+fn native_body(p: &Problem, plan: Construction, tags: &BTreeSet<u32>) -> Result<WideNurbsBody> {
+    let (source, frame, edit) = match plan {
+        Construction::Spatial(part) => return part.into_analysis_body().map_err(refused),
+        Construction::Columns { source, frame, finish } => (source, frame, finish),
+    };
     let mut volumes = Volumes::build(&source.to_string()).map_err(refused)?;
     // The edit retains the order of the original faces and appends the
     // blend. Transfer seams in the straight generator before rolling it.

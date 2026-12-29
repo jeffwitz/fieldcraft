@@ -1,7 +1,7 @@
 # Static analysis on spline volumes
 
 Experimental fork of FieldCraft 0.11.0 at e0652cf. The IGA adapter lives in the personal fork. The spline solver stays in
-[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/ad398cafaa02f4b52c1393e0fd652b3a3ef624c9/tools/column-elasticity).
+[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/14706c48fe403dc98c798ab92b8a76342183628d/tools/column-elasticity).
 
 ## Build in a fresh directory
 
@@ -134,9 +134,30 @@ subhistories on a clear plane through rectangular stock. The solids keep
 the original feature IDs. The stock boundary on the internal plane is
 removed, and every new interface is checked in exact arithmetic. Select
 whole faces as usual. A split face that cuts through a native trace refuses.
-The stock can include a local box extension on either side. Intersecting
-bores, oblique bores, transverse floor edits
-and transverse sketch histories remain unsupported. The original column
+The stock can include a local box extension on either side.
+
+For an isolated perpendicular pair of intersecting cylinders inside box
+stock, the shared kernel operation dispatcher first checks the exact
+equal-radius partition. Otherwise, distinct projected ends use the same
+ordered graph construction as the native closed-spline operations. One
+cutter must pass through the stock. A blind tool must reach beyond the
+other bore. Breakouts, two blind crossing floors, unresolved tangencies,
+oblique bores, transverse finishes and arbitrary attached sketch histories
+remain unsupported. Check the solve summary for `construction`. On the
+synchronized route, `profile_bound_mm` is a rational string bounding each
+source profile. It does not bound motion of the intersection curve or
+predict the accuracy of local stresses.
+
+Use `cargo test --locked -p fieldcraft-engine --lib iga_native_crossing -- --ignored`
+to rebuild the public crossings from the actual feature commands. The
+tests check the native solve, a separate volume integral and reaction balance.
+The wall-support test subtracts the two open windows from the supported
+area and requests a control trace from `results.iga.faces`. Backing
+prisms with exposed ends may use internal section fans in the analysis
+copy. Original CAD identities are kept. A support must still cover
+exactly its named regions after preparation.
+
+The original column
 solver and the Hex20 generator still require their existing vertical frame.
 To exercise a stored native step with the bore clamped, run
 

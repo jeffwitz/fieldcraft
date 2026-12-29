@@ -99,6 +99,8 @@ impl NativeField {
     }
 }
 pub struct Solved {
+    pub construction: &'static str,
+    pub profile_bound_mm: Option<String>,
     pub native: NativeField,
     pub volumes: usize,
     pub unknowns: usize,
@@ -337,6 +339,8 @@ fn finish(
     let point_faces = sampled.point_faces();
     let (max_von_mises, max_displacement) = peaks(&sampled, &point_faces);
     Ok(Solved {
+        construction: "columns",
+        profile_bound_mm: None,
         volumes,
         unknowns,
         spans,

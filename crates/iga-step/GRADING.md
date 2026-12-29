@@ -56,7 +56,7 @@ the terminal fillet or chamfer operations on named edges. A profile can
 have upright rounds followed by a floor finish. A single terminal finish
 can cross connected coplanar caps or lie at a boss foot. Remote levels
 must clear the treatment band. See [the adapter guide](../../docs/iga.md)
-for geometry restrictions and separated Cartesian drill directions.
+for geometry restrictions, separated Cartesian drills and admitted perpendicular crossings.
 
 The native solver grades the neighbor underneath the clamp and transfers
 selected refinement stations across a second interface. Exposed ends of

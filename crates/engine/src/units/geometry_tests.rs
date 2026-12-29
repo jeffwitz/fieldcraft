@@ -692,17 +692,12 @@ fn iga_native_separated_tool_frames() {
     for (file, volume, load) in [
         (include_str!("../../tests/data/h_deux_dir_separes.json"), 60. * 40. * 30. - pi * 25. * 70., 1200.),
         (include_str!("../../tests/data/h_equerre_2dir.json"), (60. + 32.) * 40. * 8. - pi * (25. + 36.) * 8., 320.),
-        (include_str!("../../tests/data/h_croises.json"), 0., 0.),
     ] {
         let input: Value = serde_json::from_str(file).unwrap();
         let (_dir, mut s) = design(input["script"]["commands"].clone());
         native_load_step(&mut s, "Body1", "F1:-z", "F1:-y");
         s.execute("model.step.edit", &json!({"name":"Combined","loads":["PX"],"boundary_conditions":["HoldX"]})).unwrap();
         let reply = s.execute("solve.run", &json!({}));
-        if load == 0. {
-            assert!(reply.unwrap_err().to_string().contains("no clear stock plane"));
-            continue;
-        }
         let reply = reply.unwrap();
         let r = &reply["steps"][0]["summary"];
         assert_eq!(r["volume_solver"], "parents");
@@ -756,5 +751,87 @@ fn iga_native_connected_cap_finishes() {
         assert!((r["reaction_total"][1].as_f64().unwrap() - 200.).abs() < 1e-5, "{r}");
         assert!((r["volume"].as_f64().unwrap() - volume).abs() < 1e-4, "{r}");
         assert!(r["strain_energy"].as_f64().unwrap() > 0.);
+    }
+}
+
+// Slice the overlap of two perpendicular cylinders normal to both axes.
+// x = r sin(t) removes the endpoint square-root singularity.
+fn bore_overlap(r: f64, other: f64) -> f64 {
+    let n = 512;
+    let h = std::f64::consts::FRAC_PI_2 / n as f64;
+    let at = |t: f64| 8. * (r * t.cos()).powi(2) * (other.powi(2) - (r * t.sin()).powi(2)).max(0.).sqrt();
+    (0..=n)
+        .map(|k| {
+            let w = if k == 0 || k == n {
+                1.
+            } else if k % 2 == 0 {
+                2.
+            } else {
+                4.
+            };
+            w * at(h * k as f64)
+        })
+        .sum::<f64>()
+        * h
+        / 3.
+}
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn iga_native_crossing_through_walls() {
+    let input: Value = serde_json::from_str(include_str!("../../tests/data/h_croises.json")).unwrap();
+    for (r, route) in [(6_f64, "synchronized_sweeps"), (5., "exact_crossed_bores")] {
+        let mut commands = input["script"]["commands"].clone();
+        commands[1]["params"]["feature"]["radius"] = json!(r.to_string());
+        let (_dir, mut s) = design(commands);
+        native_load_step(&mut s, "Body1", "F1:-z", "F1:-y");
+        s.execute("model.step.edit", &json!({"name":"Combined","loads":["PX"],"boundary_conditions":["HoldX"]})).unwrap();
+        let reply = s.execute("solve.run", &json!({})).unwrap();
+        let summary = &reply["steps"][0]["summary"];
+        let volume = 60. * 40. * 30. - std::f64::consts::PI * (r * r * 40. + 25. * 30.) + bore_overlap(5., r);
+        assert_eq!(summary["construction"], route);
+        assert_eq!(summary["volume_solver"], "parents");
+        let delta = summary["volume"].as_f64().unwrap() - volume;
+        eprintln!("{route} volume difference {delta} energy {} unknowns {}", summary["strain_energy"], summary["unknowns"]);
+        assert!(delta.abs() < if r == 5. { 1e-4 } else { 0.02 });
+        assert!((summary["reaction_total"][0].as_f64().unwrap() - 1200.).abs() < 1e-5);
+        assert!(summary["strain_energy"].as_f64().unwrap() > 0.);
+        assert_eq!(summary["profile_bound_mm"].is_string(), r != 5.);
+    }
+}
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn iga_native_crossing_wall_support() {
+    let input: Value = serde_json::from_str(include_str!("../../tests/data/h_croises.json")).unwrap();
+    for depth in [40., 33.] {
+        let mut commands = input["script"]["commands"].clone();
+        commands[1]["params"]["feature"]["height"] = json!(depth.to_string());
+        let (_dir, mut s) = design(commands);
+        native_load_step(&mut s, "Body1", "F2:side", "F1:-y");
+        s.execute("model.step.edit", &json!({"name":"Combined","loads":["PX"],"boundary_conditions":["HoldX"]})).unwrap();
+        let reply = s.execute("solve.run", &json!({})).unwrap();
+        let summary = &reply["steps"][0]["summary"];
+        assert_eq!(summary["construction"], "synchronized_sweeps");
+        let faces = summary["face_map"].as_array().unwrap();
+        let wall = faces.iter().find(|f| f["face"] == "F2:side").unwrap();
+        // Independently integrate the two missing windows on the larger wall.
+        // Substitute R sin(theta) = r sin(t) to remove the endpoint singularity.
+        let dt = std::f64::consts::FRAC_PI_2 / 1024.;
+        let removed: f64 = (0..1024)
+            .map(|k| {
+                let t = dt * (k as f64 + 0.5);
+                8. * 6. * (5. * t.cos()).powi(2) * dt / (36. - (5. * t.sin()).powi(2)).sqrt()
+            })
+            .sum();
+        let expected = std::f64::consts::TAU * 6. * depth - removed;
+        let area = wall["area"].as_f64().unwrap();
+        eprintln!("bore wall area {area} expected {expected} energy {}", summary["strain_energy"]);
+        assert!((area - expected).abs() < 0.02);
+        assert!((summary["reaction_total"][0].as_f64().unwrap() - 1200.).abs() < 1e-5);
+        assert!(wall["regions"].as_array().unwrap().len() > 1);
+        let params = json!({"step":"Combined","face":"F2:side","region":wall["regions"][0]});
+        let trace = s.execute("results.iga.faces", &params).unwrap();
+        assert!(!trace["trace"]["controls"].as_array().unwrap().is_empty());
     }
 }
