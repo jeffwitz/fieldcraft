@@ -953,10 +953,10 @@ fn iga_native_runouts_and_meeting_bands() {
     // Movement of the transverse stations must not change the trimmed
     // faces or the signed material removed at a common vertex.
     let a = 1. - std::f64::consts::PI / 4.;
-    for (source, volume, area) in [
-        (include_str!("../../tests/data/y_trois_chanfreins_un_coin.json"), 40000. - 2. * (80. + 50. + 10.) + 6., 500. - 2.),
-        (include_str!("../../tests/data/y_marche_aretes_verticales_R3.json"), 36000. - 2. * 90. * a, 400.),
-        (include_str!("../../tests/data/g_nervure_pied_R1.json"), 60. * 40. * 8. + 8. * 40. * 32. + 20. * 6. * 16. + 40. * a, 320.),
+    for (source, volume, area, max_order) in [
+        (include_str!("../../tests/data/y_trois_chanfreins_un_coin.json"), 40000. - 2. * (80. + 50. + 10.) + 6., 500. - 2., 8),
+        (include_str!("../../tests/data/y_marche_aretes_verticales_R3.json"), 36000. - 2. * 90. * a, 400., 12),
+        (include_str!("../../tests/data/g_nervure_pied_R1.json"), 60. * 40. * 8. + 8. * 40. * 32. + 20. * 6. * 16. + 40. * a, 320., 12),
     ] {
         let input: Value = serde_json::from_str(source).unwrap();
         let (_dir, mut s) = design(input["script"]["commands"].clone());
@@ -968,7 +968,7 @@ fn iga_native_runouts_and_meeting_bands() {
         assert_eq!(r["construction"], "edge_layers");
         assert_eq!(r["volume_solver"], "parents");
         assert_eq!(r["degree_range"], json!([3, r["degree"]]));
-        assert_eq!(r["gauss_order_range"], json!([8, 8]));
+        assert_eq!(r["gauss_order_range"], json!([8, max_order]));
         assert!((r["reaction_total"][0].as_f64().unwrap() - area).abs() < 1e-5, "{r}");
         assert!((r["volume"].as_f64().unwrap() - volume).abs() < 1e-4, "{r}");
         assert!(r["strain_energy"].as_f64().unwrap() > 0.);
@@ -1120,4 +1120,45 @@ fn iga_verification_surface_uses_the_design_identity_and_exact_chord() {
     assert!(!Arc::ptr_eq(&rebuilt, &unchanged.iga_part(tolerance.next_down()).unwrap()));
     edited.design = None;
     assert!(edited.iga_part(tolerance.next_down()).is_err());
+}
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn iga_native_hydrostatic_runout() {
+    // All free faces are pressurised, including both blends. The affine
+    // reference fixes the energy, each reaction and the deviatoric stress.
+    let input: Value = serde_json::from_str(include_str!("../../tests/data/g_nervure_pied_R1.json")).unwrap();
+    let (_dir, mut s) = design(input["script"]["commands"].clone());
+    let mut run = |cmd, p: Value| s.execute(cmd, &p).unwrap();
+    run("model.set.create", json!({"name":"Part","geometry":[{"body":"Body1"}]}));
+    run("model.material.create", json!({"name":"Metal","elastic":{"type":"isotropic","young":70000,"poisson":0.33}}));
+    run("model.section.create", json!({"name":"Solid","set":"Part","material":"Metal","kind":{"type":"solid"}}));
+    for (name, axis) in [("X", "x"), ("Y", "y"), ("Z", "z")] {
+        run("model.set.create", json!({"name":name,"geometry":[{"body":"Body1","face":format!("F1:-{axis}")}]}));
+        run("model.boundary_condition.create", json!({"name":format!("Normal{name}"),"target":{"set":name},"type":"symmetry","plane":axis}));
+    }
+    let skin = ["F1:+x", "F1:+y", "F1:+z", "F2:+x", "F2:+z", "F3:+x", "F3:+y", "F3:-y", "F3:+z", "F4:blend(F1:+z|F3:-y)", "F4:blend(F1:+z|F3:+y)"]
+        .map(|face| json!({"body":"Body1","face":face}));
+    run("model.set.create", json!({"name":"Skin","geometry":skin}));
+    run("model.load.create", json!({"name":"Outside","type":"pressure","set":"Skin","magnitude":1.0}));
+    run(
+        "model.step.create",
+        json!({"name":"All","procedure":{"type":"static"},"boundary_conditions":["NormalX","NormalY","NormalZ"],"loads":["Outside"]}),
+    );
+    // Select ordinary IGA. No explicit resolution or manual parent override.
+    run("mesh.iga", json!({"step":"All","spacing":30}));
+    let checks = run("model.check", json!({}));
+    assert_eq!(checks["ready"], true, "{checks}");
+    let result = run("solve.run", json!({}));
+    let r = &result["steps"][0]["summary"];
+    assert_eq!(r["volume_solver"], "parents");
+    assert_eq!(r["face_map"].as_array().unwrap().len(), 14);
+    assert_eq!(r["gauss_order_range"], json!([8, 12]));
+    let volume = 60. * 40. * 8. + 8. * 40. * 32. + 20. * 6. * 16. + 40. * (1. - std::f64::consts::PI / 4.);
+    let energy = 1.5 * volume * (1. - 2. * 0.33) / 70000.;
+    assert!((r["strain_energy"].as_f64().unwrap() / energy - 1.).abs() < 1e-8, "{r}");
+    for (i, value) in [40. * 40., 60. * 8. + 8. * 32., 60. * 40.].into_iter().enumerate() {
+        assert!((r["reaction_total"][i].as_f64().unwrap() - value).abs() < 1e-5, "{r}");
+    }
+    assert!(r["max_von_mises"]["value"].as_f64().unwrap() < 1e-6, "{r}");
 }

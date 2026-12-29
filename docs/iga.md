@@ -99,7 +99,11 @@ The setting reply gives the minimum degree. After the solve, `degree`
 is the maximum in use. `degree_range` and `gauss_order_range` report
 the actual extrema across parents. The Results panel also shows these
 ranges with the live IGA face map. A high degree on one parent does
-not raise the field or quadrature on its neighbours.
+not raise the field or quadrature on its neighbours. Separately, a
+parent with a certified isolated vertex zero receives at least order 12
+and its direct trace neighbours at least 10. This reduces local integration
+error without adding unknowns. Stress at the excluded vertex itself
+remains undefined.
 
 The engine verifies the reconstructed solid, named regions, loads and
 reactions. Select full planar, cylindrical, conical, spherical or toroidal
