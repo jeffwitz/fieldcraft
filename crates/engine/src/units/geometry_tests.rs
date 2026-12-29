@@ -835,3 +835,93 @@ fn iga_native_crossing_wall_support() {
         assert!(!trace["trace"]["controls"].as_array().unwrap().is_empty());
     }
 }
+
+#[test]
+#[ignore = "heavy: exercise the native solve and both cut bottoms"]
+fn iga_native_crossing_blind_floors() {
+    let source: Value = serde_json::from_str(include_str!("../../tests/data/h_croises.json")).unwrap();
+    let mut commands = source["script"]["commands"].clone();
+    commands[1]["params"]["feature"]["height"] = json!("20");
+    commands[2]["params"]["feature"]["height"] = json!("15");
+    let (_dir, mut s) = design(commands);
+    native_load_step(&mut s, "Body1", "F1:-x", "F1:-y");
+    for (alias, face) in [("BottomA", "F2:top"), ("BottomB", "F3:top")] {
+        s.execute("model.set.create", &json!({"name":alias,"geometry":[{"body":"Body1","face":face}]})).unwrap();
+        s.execute("model.load.create", &json!({"name":alias,"type":"pressure","set":alias,"magnitude":1.})).unwrap();
+    }
+    s.execute("model.step.edit", &json!({"name":"Combined","loads":["BottomA","BottomB"],"boundary_conditions":["HoldX"]})).unwrap();
+    let reply = s.execute("solve.run", &json!({})).unwrap();
+    let summary = &reply["steps"][0]["summary"];
+    let pi = std::f64::consts::PI;
+    let v = 72000. - pi * (36. * 20. + 25. * 15.) + bore_overlap(5., 6.) / 4.;
+    let angle = (5.0_f64 / 6.).asin();
+    let areas = [36. * (pi - angle) - 5. * 11.0_f64.sqrt(), 25. * pi / 2.];
+    eprintln!(
+        "dual volume {} expected {v}, reaction {} expected {areas:?}, energy {} unknowns {}",
+        summary["volume"], summary["reaction_total"], summary["strain_energy"], summary["unknowns"]
+    );
+    assert!((summary["volume"].as_f64().unwrap() - v).abs() < 0.02);
+    assert!(summary["strain_energy"].as_f64().unwrap() > 0.);
+    for (i, face) in ["F2:top", "F3:top"].into_iter().enumerate() {
+        let entry = summary["face_map"].as_array().unwrap().iter().find(|f| f["face"] == face).unwrap();
+        assert!((entry["area"].as_f64().unwrap() - areas[i]).abs() < 0.02);
+        assert!((summary["reaction_total"][i + 1].as_f64().unwrap() + areas[i]).abs() < 0.02);
+        let trace = s.execute("results.iga.faces", &json!({"step":"Combined","face":face,"region":entry["regions"][0]})).unwrap();
+        assert!(!trace["trace"]["controls"].as_array().unwrap().is_empty());
+    }
+}
+
+#[test]
+#[ignore = "heavy: exercise a tilted cylindrical face through the native solve"]
+fn iga_native_oblique_drill() {
+    let source: Value = serde_json::from_str(include_str!("../../tests/data/h_croises.json")).unwrap();
+    let mut commands = source["script"]["commands"].as_array().unwrap()[..2].to_vec();
+    let f = &mut commands[1]["params"]["feature"];
+    f["axis"] = json!([1., 1., 5.]);
+    f["base"] = json!([24., 16., -10.]);
+    f["height"] = json!("60");
+    let (_dir, mut s) = design(json!(commands));
+    native_load_step(&mut s, "Body1", "F2:side", "F1:-y");
+    s.execute("model.step.edit", &json!({"name":"Combined","loads":["PX"],"boundary_conditions":["HoldX"]})).unwrap();
+    let reply = s.execute("solve.run", &json!({})).unwrap();
+    let r = &reply["steps"][0]["summary"];
+    assert_eq!(r["construction"], "oblique_drill");
+    let length = 30. * 27.0_f64.sqrt() / 5.;
+    let wall = r["face_map"].as_array().unwrap().iter().find(|f| f["face"] == "F2:side").unwrap();
+    eprintln!("oblique volume {} area {} energy {} reaction {}", r["volume"], wall["area"], r["strain_energy"], r["reaction_total"]);
+    assert!((r["volume"].as_f64().unwrap() - (72000. - std::f64::consts::PI * 36. * length)).abs() < 0.02);
+    assert!((wall["area"].as_f64().unwrap() - std::f64::consts::TAU * 6. * length).abs() < 0.02);
+    assert!((r["reaction_total"][0].as_f64().unwrap() - 1200.).abs() < 1e-5);
+    assert!(r["strain_energy"].as_f64().unwrap() > 0.);
+    let trace = s.execute("results.iga.faces", &json!({"step":"Combined","face":"F2:side","region":wall["regions"][0]})).unwrap();
+    assert!(!trace["trace"]["controls"].as_array().unwrap().is_empty());
+}
+
+#[test]
+#[ignore = "heavy: exercise the native solve on two tilted intersecting cylinders"]
+fn iga_native_oblique_pair() {
+    let source: Value = serde_json::from_str(include_str!("../../tests/data/h_croises.json")).unwrap();
+    let mut commands = source["script"]["commands"].clone();
+    for (i, p, d) in [(1, [27, -10, 9], [1, 10, 2]), (2, [33, 20, -15], [-1, 0, 10])] {
+        let f = &mut commands[i]["params"]["feature"];
+        f["axis"] = json!(d);
+        f["base"] = json!(p);
+        f["height"] = json!("65");
+    }
+    let (_dir, mut s) = design(commands);
+    native_load_step(&mut s, "Body1", "F2:side", "F1:-y");
+    s.execute("model.step.edit", &json!({"name":"Combined","loads":["PX"],"boundary_conditions":["HoldX"]})).unwrap();
+    let result = s.execute("solve.run", &json!({})).unwrap();
+    let r = &result["steps"][0]["summary"];
+    // The overlap is stretched by the reciprocal sine of the included angle.
+    let sin = (1. - 19_f64.powi(2) / (105. * 101.)).sqrt();
+    let volume = 72000. - std::f64::consts::PI * (36. * 4. * 105_f64.sqrt() + 25. * 3. * 101_f64.sqrt()) + bore_overlap(5., 6.) / sin;
+    eprintln!("oblique pair volume {} expected {volume}, energy {} reaction {}", r["volume"], r["strain_energy"], r["reaction_total"]);
+    assert_eq!(r["construction"], "oblique_pair");
+    assert!((r["volume"].as_f64().unwrap() - volume).abs() < 0.02);
+    assert!((r["reaction_total"][0].as_f64().unwrap() - 1200.).abs() < 1e-5);
+    assert!(r["strain_energy"].as_f64().unwrap() > 0.);
+    let wall = r["face_map"].as_array().unwrap().iter().find(|f| f["face"] == "F2:side").unwrap();
+    let trace = s.execute("results.iga.faces", &json!({"step":"Combined","face":"F2:side","region":wall["regions"][0]})).unwrap();
+    assert!(!trace["trace"]["controls"].as_array().unwrap().is_empty());
+}

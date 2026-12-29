@@ -37,10 +37,16 @@ fn regions(p: &Problem, g: &Geometry, tag: u32, candidates: &BTreeSet<usize>, fa
     let mut area = 0.;
     let mut vector = [0.; 3];
     let mut first = [0.; 3];
+    let plane = p.part.plane_normal(tag);
     for &i in candidates {
         let face = g.faces.get(i).ok_or_else(|| refused("missing design region"))?;
         if face.samples.is_empty()
             || !face.samples.iter().all(|&(at, n)| {
+                // A tiny cylinder strip at a floor can pass the distance
+                // test. A plane also fixes the direction of every witness.
+                if plane.is_some_and(|axis| norm(cross(axis, n)) > SAME_AREA * norm(axis) * norm(n)) {
+                    return false;
+                }
                 let x = at.map(|d| d * MM);
                 facets
                     .iter()

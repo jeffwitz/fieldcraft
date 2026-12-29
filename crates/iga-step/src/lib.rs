@@ -27,6 +27,14 @@ pub const DEGREE: usize = 3;
 const SAME_AREA: f64 = 5e-3;
 const FORCE_BALANCE: f64 = 1e-8;
 
+/// Keep the default verification tessellation fine enough to measure
+/// cylinder-bounded cuts even on a very coarse analysis grid. For chord
+/// sagitta h, the area deficit of a circle is at most that of its inner
+/// disk of radius R-h. Clipped caps still need the actual moment checks.
+pub fn verification_chord(radius: f64) -> f64 {
+    radius * (SAME_AREA / 2.)
+}
+
 pub struct Problem<'a> {
     pub part: &'a Part,
     pub host_volume: f64,

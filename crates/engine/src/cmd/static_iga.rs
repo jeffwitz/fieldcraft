@@ -143,7 +143,17 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
     let options = Options::new(spacing);
     let tolerance = match length_in(s, p, "tolerance", (MIN_RELATIVE_TOLERANCE, 1.0), diagonal)? {
         Some(tolerance) => tolerance,
-        None => fieldcraft_fcm_step::tolerance(&options, diagonal)?,
+        None => {
+            let mut chord = fieldcraft_fcm_step::tolerance(&options, diagonal)?;
+            if matches!(resolve, Grading::NativeUniform | Grading::NativeClamps | Grading::NativeEdges) {
+                for surface in shape.face_surfaces()?.into_iter().flatten() {
+                    if let fieldcraft_geometry::FaceSurface::Cylinder { radius, .. } = surface {
+                        chord = chord.min(fieldcraft_iga_step::verification_chord(crate::units::geometry_length(radius)));
+                    }
+                }
+            }
+            chord.max(MIN_RELATIVE_TOLERANCE * diagonal)
+        }
     };
     let part = part(shape, tolerance)?;
     let body = [Body { part: &part, material: &material, material_name, options: &options, tolerance }];

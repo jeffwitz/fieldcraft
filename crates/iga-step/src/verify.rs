@@ -77,14 +77,15 @@ pub(super) fn horizontal(part: &Part, face: u32) -> bool {
 }
 
 pub(super) fn check_wall(part: &Part, face: u32, native: bool) -> Result<()> {
-    let plane = part.plane_normal(face).is_some_and(|n| n[2].abs() < 1e-9);
+    let plane = part.plane_normal(face).is_some_and(|n| native || n[2].abs() < 1e-9);
     let cylinder = part
         .curved(|tag| tag == face)
         .iter()
-        .any(|(_, shape)| matches!(shape,fieldcraft_fcm::Curved::Cylinder{axis,..} if (axis[0].abs()<1e-9 && axis[1].abs()<1e-9) || (native && axis.iter().filter(|x|x.abs()<1e-9).count()==2)));
+        .any(|(_, shape)| matches!(shape,fieldcraft_fcm::Curved::Cylinder{axis,..} if native || (axis[0].abs()<1e-9 && axis[1].abs()<1e-9)));
     let name = part.face_name(face);
     if !plane && !cylinder {
-        return Err(refused(format!("{name}: expected a horizontal or vertical plane or an axial cylinder")));
+        let expected = if native { "plane or cylinder in the native design" } else { "horizontal or vertical plane or an axial cylinder" };
+        return Err(refused(format!("{name}: expected a {expected}")));
     }
     Ok(())
 }
@@ -188,7 +189,13 @@ pub(super) fn compare_facets(
         && norm(sub(vector, normal)) <= SAME_AREA * area
         && norm(sub(first.map(|x| x / area), host.map(|x| x / facets))) <= 4. * problem.tolerance)
     {
-        return Err(refused(format!("face {}: inconsistent area, normal or first moment", part.face_name(face))));
+        return Err(refused(format!(
+            "face {}: inconsistent area, normal or first moment (native {area:.8e} m², facets {facets:.8e} m², vector difference {:.8e} m², centroid difference {:.8e} m, reach {:.8e} m)",
+            part.face_name(face),
+            norm(sub(vector, normal)),
+            norm(sub(first.map(|x| x / area), host.map(|x| x / facets))),
+            4. * problem.tolerance
+        )));
     }
     Ok(())
 }

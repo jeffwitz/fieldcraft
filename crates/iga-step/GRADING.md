@@ -50,6 +50,13 @@ those settings when reopening a study that depends on their behavior.
 The result summary identifies the volume solver as parents or columns.
 There is no automatic switch on failure.
 
+For intersecting bottoms and tilted cylindrical walls, follow the
+[native face selection guide](../../docs/iga.md). Choose the named design
+face even when it covers multiple volume sides. The display tessellation
+checks the selection. It neither supplies load integration points nor
+changes the spline spacing. A cylindrical support can be fixed. A plane
+of symmetry still requires a coordinate normal.
+
 On a supported SolidCraft finish history, Uniform and Clamp edges retain
 their existing parent behavior too. Rebuild the sharp source and replay
 the terminal fillet or chamfer operations on named edges. A profile can

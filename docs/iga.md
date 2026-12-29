@@ -1,7 +1,7 @@
 # Static analysis on spline volumes
 
 Experimental fork of FieldCraft 0.11.0 at e0652cf. The IGA adapter lives in the personal fork. The spline solver stays in
-[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/14706c48fe403dc98c798ab92b8a76342183628d/tools/column-elasticity).
+[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/9edad5f08eb4c95811f3e867656d3aaec1d4dc5f/tools/column-elasticity).
 
 ## Build in a fresh directory
 
@@ -136,26 +136,42 @@ removed, and every new interface is checked in exact arithmetic. Select
 whole faces as usual. A split face that cuts through a native trace refuses.
 The stock can include a local box extension on either side.
 
-For an isolated perpendicular pair of intersecting cylinders inside box
-stock, the shared kernel operation dispatcher first checks the exact
-equal-radius partition. Otherwise, distinct projected ends use the same
-ordered graph construction as the native closed-spline operations. One
-cutter must pass through the stock. A blind tool must reach beyond the
-other bore. Breakouts, two blind crossing floors, unresolved tangencies,
-oblique bores, transverse finishes and arbitrary attached sketch histories
-remain unsupported. Check the solve summary for `construction`. On the
-synchronized route, `profile_bound_mm` is a rational string bounding each
-source profile. It does not bound motion of the intersection curve or
-predict the accuracy of local stresses.
+For crossing and oblique cuts use **IGA → Native volumes** on an
+editable design. Select the face remaining after both cuts. Use its
+usual geometry set for a pressure or support. The native solver shares
+displacement traces across internal interfaces. The solve summary exposes
+`construction` and `face_map`. Use `results.iga.faces` with the step, face
+and one of its listed region indices to inspect the analysis controls.
 
-Use `cargo test --locked -p fieldcraft-engine --lib iga_native_crossing -- --ignored`
-to rebuild the public crossings from the actual feature commands. The
-tests check the native solve, a separate volume integral and reaction balance.
-The wall-support test subtracts the two open windows from the supported
-area and requests a control trace from `results.iga.faces`. Backing
-prisms with exposed ends may use internal section fans in the analysis
-copy. Original CAD identities are kept. A support must still cover
-exactly its named regions after preparation.
+* For a perpendicular pair in a box, the kernel first uses the exact
+  equal-radius through construction when applicable. Synchronized profile
+  sections also support two blind cuts whose floors meet. The two
+  remaining bottoms retain independent feature identities. With a single
+  blind cutter the floor must still reach beyond the through drill.
+* One inclined through drill can cut two opposite stock faces
+  (`oblique_drill`). Two through drills can enter different pairs of
+  opposite faces (`oblique_pair`). Their axes need not intersect or be
+  perpendicular. The complete openings and the internal section grid
+  must fit the stock. Both ends of each tool must clear the material.
+* Side breakouts, tilted blind tools, unresolved tangencies, transverse
+  finishes, incomplete face coverage and arbitrary attached spline
+  histories remain unsupported. Any reported `profile_bound_mm` concerns
+  the generating profiles. It does not bound motion of an intersection
+  curve or local stress error.
+
+On native steps the automatic chord for B-rep verification takes the
+smallest cylinder radius into account even at coarse knot spacing. A
+user-specified chord still takes precedence. Area, vector area and
+centroid checks remain mandatory. If these checks fail, inspect the
+named fragment and the reported native and faceted measures before
+changing the study.
+
+Run `cargo test --locked -p fieldcraft-engine --lib -- --ignored iga_native_crossing_ iga_native_oblique_`
+to exercise the engine on the feature commands. The tests use separate
+volume integrals and reaction balance. In the two-bottom test, independent
+areas predict the two reaction components. The wall tests inspect actual
+control traces. The analysis copy may replace backing prisms by section
+fans. Original CAD identities are kept.
 
 The original column
 solver and the Hex20 generator still require their existing vertical frame.
