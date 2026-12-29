@@ -44,14 +44,12 @@ pub(super) fn geometry(problem: &Problem, volume: f64, boundary: &[Point]) -> Re
     if bounds(&samples).into_iter().zip(b).any(|(a, h)| norm(sub(a, h)) > reach) {
         return Err(refused("host and IGA bounds disagree"));
     }
+    // Query the same closed boxes as the exhaustive scan. The index
+    // only prunes boxes, every witness still needs its metric test.
+    let index = surface.facet_search();
     for p in samples {
-        let on_surface = surface.triangles().iter().any(|t| {
-            let [a, b, c] = t.map(|i| points[i as usize]);
-            if (0..3).any(|i| p[i] + reach < a[i].min(b[i]).min(c[i]) || p[i] - reach > a[i].max(b[i]).max(c[i])) {
-                return false;
-            }
-            norm(sub(p, closest_on_triangle(p, a, b, c))) <= reach
-        });
+        let on_surface =
+            index.any_in_box(p.map(|x| x - reach), p.map(|x| x + reach), |_, [a, b, c]| norm(sub(p, closest_on_triangle(p, a, b, c))) <= reach);
         if !on_surface {
             return Err(refused("native boundary outside the host tessellation tolerance"));
         }
@@ -78,13 +76,21 @@ pub(super) fn horizontal(part: &Part, face: u32) -> bool {
 
 pub(super) fn check_wall(part: &Part, face: u32, native: bool) -> Result<()> {
     let plane = part.plane_normal(face).is_some_and(|n| native || n[2].abs() < 1e-9);
-    let cylinder = part
-        .curved(|tag| tag == face)
-        .iter()
-        .any(|(_, shape)| matches!(shape,fieldcraft_fcm::Curved::Cylinder{axis,..} if native || (axis[0].abs()<1e-9 && axis[1].abs()<1e-9)));
+    // Analytic eligibility is only a preflight. The parent route
+    // verifies ownership, oriented witnesses, area and moments on the
+    // complete selected face before any degree of freedom is fixed.
+    let supported = part.curved(|tag| tag == face).iter().any(|(_, shape)| {
+        use fieldcraft_fcm::Curved;
+        match shape {
+            Curved::Cylinder { axis, .. } => native || (axis[0].abs() < 1e-9 && axis[1].abs() < 1e-9),
+            Curved::Sphere { .. } | Curved::Cone { .. } | Curved::Torus { .. } => native,
+            _ => false,
+        }
+    });
     let name = part.face_name(face);
-    if !plane && !cylinder {
-        let expected = if native { "plane or cylinder in the native design" } else { "horizontal or vertical plane or an axial cylinder" };
+    if !plane && !supported {
+        let expected =
+            if native { "plane, cylinder, cone, sphere or torus in the native design" } else { "horizontal or vertical plane or an axial cylinder" };
         return Err(refused(format!("{name}: expected a {expected}")));
     }
     Ok(())

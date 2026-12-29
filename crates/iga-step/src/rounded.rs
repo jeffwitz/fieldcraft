@@ -4,9 +4,12 @@ use super::*;
 use column_elasticity::parents::{self, Geometry};
 use fieldcraft_mesh::tet::geometry::closest_on_triangle;
 use solidcraft_trivariate::{
-    json::parse,
+    json::{Json, parse},
     nurbs_body::WideNurbsBody,
-    section_patches::{floor_history::FloorRound, solidcraft_columns::Construction},
+    section_patches::{
+        floor_history::FloorRound,
+        solidcraft_columns::{ColumnFrame, Construction},
+    },
 };
 
 const ORDER: usize = 8;
@@ -68,6 +71,24 @@ fn regions(p: &Problem, g: &Geometry, tag: u32, candidates: &BTreeSet<usize>, fa
 
 type Selection = BTreeMap<u32, BTreeSet<usize>>;
 
+mod windows;
+
+fn owners(body: &WideNurbsBody) -> BTreeMap<&str, BTreeSet<usize>> {
+    let mut owners = BTreeMap::<&str, BTreeSet<usize>>::new();
+    for (i, w) in body.boundary_regions.iter().enumerate() {
+        let line = &w.lineage;
+        if let Ok(id) = line.field("operation_id").and_then(|v| v.text()) {
+            owners.entry(id).or_default().insert(i);
+        }
+        if let Ok(ids) = line.field("operation_ids").and_then(|v| v.items()) {
+            for id in ids.iter().filter_map(|v| v.text().ok()) {
+                owners.entry(id).or_default().insert(i);
+            }
+        }
+    }
+    owners
+}
+
 fn selected(p: &Problem, body: &WideNurbsBody, geometry: &Geometry, tags: BTreeSet<u32>) -> Result<Selection> {
     let mut groups = Selection::new();
     let mut owned = BTreeSet::new();
@@ -83,18 +104,7 @@ fn selected(p: &Problem, body: &WideNurbsBody, geometry: &Geometry, tags: BTreeS
             facets.entry(tag).or_default().push([a, b, c]);
         }
     }
-    let mut owners = BTreeMap::<&str, BTreeSet<usize>>::new();
-    for (i, w) in body.boundary_regions.iter().enumerate() {
-        let line = &w.lineage;
-        if let Ok(id) = line.field("operation_id").and_then(|v| v.text()) {
-            owners.entry(id).or_default().insert(i);
-        }
-        if let Ok(ids) = line.field("operation_ids").and_then(|v| v.items()) {
-            for id in ids.iter().filter_map(|v| v.text().ok()) {
-                owners.entry(id).or_default().insert(i);
-            }
-        }
-    }
+    let owners = owners(body);
     for tag in tags {
         let op = owner(p.part, tag)?;
         let candidates = owners.get(op.as_str()).ok_or_else(|| refused(format!("face {} has no native owner", p.part.face_name(tag))))?;
@@ -109,16 +119,42 @@ fn selected(p: &Problem, body: &WideNurbsBody, geometry: &Geometry, tags: BTreeS
     Ok(groups)
 }
 
-pub(super) fn check_route(history: &str, resolve: Grading, supports: &[Support]) -> Result<()> {
-    if matches!(resolve, Grading::NativeClamps | Grading::NativeUniform | Grading::NativeEdges)
-        || FloorRound::split(&parse(history).map_err(refused)?).map_err(refused)?.is_some()
-    {
-        check_supports(supports)?;
+// A vertical sharp history can retain its original column analysis.
+// All other tool frames require the world-space parent map even when no
+// edge treatment follows. Frame detection does not build the solid.
+fn parent_operations(history: &str, resolve: Grading) -> Result<Option<(Json, Option<FloorRound>)>> {
+    let raw = parse(history).map_err(refused)?;
+    if let Some((source, edit)) = FloorRound::split(&raw).map_err(refused)? {
+        return Ok(Some((source, Some(edit))));
     }
-    Ok(())
+    if !matches!(resolve, Grading::NativeUniform | Grading::NativeClamps | Grading::NativeEdges)
+        && matches!(ColumnFrame::align(&raw), Ok((frame, _)) if frame == ColumnFrame::default())
+    {
+        return Ok(None);
+    }
+    // A failed frame check is not an admission. The kernel alone decides
+    // whether a spatial construction exists and validates every operation.
+    Ok(Some((raw, None)))
 }
 
-fn check_supports(supports: &[Support]) -> Result<()> {
+fn native_grading(resolve: Grading) -> Result<(usize, bool)> {
+    match resolve {
+        Grading::Uniform | Grading::NativeUniform => Ok((0, false)),
+        Grading::Clamps | Grading::NativeClamps => Ok((CLAMP_DEPTH, false)),
+        Grading::NativeEdges => Ok((CLAMP_DEPTH, true)),
+        _ => Err(refused("choose uniform, clamps or native_edges for native volumes")),
+    }
+}
+
+pub(super) fn uses_parents(history: &str, resolve: Grading) -> Result<bool> {
+    let native = parent_operations(history, resolve)?.is_some();
+    if native {
+        native_grading(resolve)?;
+    }
+    Ok(native)
+}
+
+pub(super) fn check_supports(supports: &[Support]) -> Result<()> {
     if supports.is_empty() || supports.iter().any(|bc| !bc.fixed.contains(&true) || bc.value.iter().any(|v| !v.is_finite())) {
         return Err(refused("native volume IGA requires finite displacement components on each support"));
     }
@@ -235,26 +271,29 @@ fn check_integrals(study: &parents::Study, g: &Geometry, field: &parents::Field)
 }
 
 pub(super) fn try_solve(p: &Problem) -> Result<Option<Solved>> {
-    let raw = parse(p.history).map_err(refused)?;
-    let (source, edit) = match FloorRound::split(&raw).map_err(refused)? {
-        Some((source, edit)) => (source, Some(edit)),
-        None if matches!(p.resolve, Grading::NativeUniform | Grading::NativeClamps | Grading::NativeEdges) => (raw, None),
-        None => return Ok(None),
+    let Some((source, edit)) = parent_operations(p.history, p.resolve)? else {
+        return Ok(None);
     };
     check_supports(p.supports)?;
-    let depth = match p.resolve {
-        Grading::Uniform | Grading::NativeUniform => 0,
-        Grading::Clamps | Grading::NativeClamps | Grading::NativeEdges => CLAMP_DEPTH,
-        _ => return Err(refused("select native_uniform, native_clamps or native_edges for native volumes")),
-    };
+    let (depth, shoulders) = native_grading(p.resolve)?;
     let tags = p.supports.iter().map(|bc| bc.face).chain(p.loads.iter().flatten().filter_map(verify::face)).collect();
-    let (body, route, bound) = construct(p, source, edit, &tags)?;
-    let geometry = Geometry::new(&body, ORDER).map_err(|e| refused(e.to_string()))?;
+    let (mut body, route, bound) = construct(p, source, edit, &tags)?;
+    let mut geometry = Geometry::new(&body, ORDER).map_err(|e| refused(e.to_string()))?;
     verify::geometry(p, geometry.volume, &geometry.boundary)?;
-    let groups = selected(p, &body, &geometry, tags)?;
+    let groups = match selected(p, &body, &geometry, tags.clone()) {
+        Ok(groups) => groups,
+        Err(cause) => {
+            if !windows::partition(p, &tags, &mut body, &geometry)? {
+                return Err(cause);
+            }
+            geometry = Geometry::new(&body, ORDER).map_err(|e| refused(e.to_string()))?;
+            verify::geometry(p, geometry.volume, &geometry.boundary)?;
+            selected(p, &body, &geometry, tags)?
+        }
+    };
     let problem = study(p, &groups, depth)?;
     let values: Vec<_> = p.supports.iter().map(|bc| std::array::from_fn(|i| bc.fixed[i].then_some(bc.value[i] / MM))).collect();
-    let field = parents::solve_graded(&body, &problem, &values, p.resolve == Grading::NativeEdges).map_err(|e| refused(e.to_string()))?;
+    let field = parents::solve_graded(&body, &problem, &values, shoulders).map_err(|e| refused(e.to_string()))?;
     check_integrals(&problem, &geometry, &field)?;
     let bindings = transfer::bind(p, &geometry, &field, groups)?;
     let reactions = p.supports.iter().map(|bc| bc.face).zip(field.reactions.iter().copied()).collect();
@@ -275,39 +314,22 @@ pub(super) fn try_solve(p: &Problem) -> Result<Option<Solved>> {
     Ok(Some(result))
 }
 
-fn construct(
-    p: &Problem,
-    source: solidcraft_trivariate::json::Json,
-    edit: Option<FloorRound>,
-    tags: &BTreeSet<u32>,
-) -> Result<(WideNurbsBody, &'static str, Option<String>)> {
-    #[cfg(feature = "edge-layers")]
-    if let Some(finish) = edit.as_ref() {
-        // Restore the sharp operand to world space before resolving named
-        // edges. Old wall indices are invalid after the layer insertion.
-        // The regular geometry, face and resultant checks still run below.
-        const ANALYSIS_CELL_LIMIT: usize = 4096;
-        let sharp = Construction::from_operations(source, None).map_err(refused)?.build().map_err(refused)?;
-        let view = finish.analysis_layers(&sharp, ANALYSIS_CELL_LIMIT).map_err(refused)?;
-        return Ok((view.body, "edge_layers", None));
-    }
+fn construct(p: &Problem, source: Json, edit: Option<FloorRound>, tags: &BTreeSet<u32>) -> Result<(WideNurbsBody, &'static str, Option<String>)> {
+    use solidcraft_trivariate::section_patches::solidcraft_columns::FinishRoute;
     let plan = Construction::from_operations(source, edit).map_err(refused)?;
     let (route, bound) = plan.description();
-    Ok((native_body(p, plan, tags)?, route, bound))
-}
-
-fn native_body(p: &Problem, plan: Construction, tags: &BTreeSet<u32>) -> Result<WideNurbsBody> {
-    let (source, frame, edit) = match plan {
-        Construction::Spatial(part) => return part.into_analysis_body().map_err(refused),
-        Construction::Columns { source, frame, finish } => (source, frame, finish),
-    };
-    let mut volumes = Volumes::build(&source.to_string()).map_err(refused)?;
-    // The edit retains the order of the original faces and appends the
-    // blend. Transfer seams in the straight generator before rolling it.
-    let cuts = hex::seams::in_frame(frame, &volumes, p.part, Some(tags), p.tolerance).map_err(refused)?;
-    if let Some(edit) = edit {
-        volumes = volumes.with_floor_round(&edit).map_err(refused)?;
+    match plan {
+        Construction::Spatial(part) => Ok((part.into_analysis_body().map_err(refused)?, route, bound)),
+        Construction::Columns { source, frame, finish } => {
+            let volumes = Volumes::build(&source.to_string()).map_err(refused)?;
+            let placed =
+                volumes.place(frame, finish.as_ref(), |v| hex::seams::in_frame(frame, v, p.part, Some(tags), p.tolerance)).map_err(refused)?;
+            let construction = match placed.route {
+                FinishRoute::Sharp => route,
+                FinishRoute::Compact => "compact",
+                FinishRoute::Layers => "edge_layers",
+            };
+            Ok((placed.body, construction, bound))
+        }
     }
-    volumes = volumes.with_wall_cuts(cuts).map_err(refused)?;
-    Ok(volumes.into_world(frame))
 }

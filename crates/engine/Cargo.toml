@@ -9,7 +9,7 @@ license.workspace = true
 workspace = true
 
 [features]
-# Opt-in validation of temporary finish layers. Keep the standard route available.
+# Compatibility for existing build scripts. Named finishes are always enabled.
 edge-layers = ["fieldcraft-iga-step/edge-layers"]
 
 [dependencies]

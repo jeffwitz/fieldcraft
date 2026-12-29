@@ -4177,7 +4177,9 @@ pub const NATIVE_HEX: &[Field] = &[
         .help("Each level quarters the nearest interval. Conformity propagates divisions across neighbours. Uniform ignores this value."),
 ];
 pub const MESH_IGA: &[Field] = &[
-    reference("step", "Static step", C::Step).help("Use cubic IGA on this step. Solve builds the spans on the original geometry.").req(),
+    reference("step", "Static step", C::Step)
+        .help("Use at least cubic IGA. Higher degrees remain local to the volumes that need them. Solve builds the spans on the original geometry.")
+        .req(),
     above_zero("spacing", "Knot spacing", D::Length)
         .help("Target size of a cubic spline span. Smaller values add spans. Blank uses 1/24 of the body diagonal. FEM seeds are independent.")
         .hint("automatic"),

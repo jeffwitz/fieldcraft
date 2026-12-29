@@ -455,7 +455,7 @@ pub static CATALOGUE: &[Capability] = &[
         &["mesh.hex.mapped", "mesh.hex.detect", "mesh.hex.extrude", "mesh.hex.sweep"],
     ).short("Hex"),
     ready("mesh.hex.native", "Trivariate Hex20", Mesh, "Volume", "Conforming Hex20 from a single constructive design. Keeps geometry face sets.").short("Hex20"),
-    ready("mesh.iga", "IGA Mesh", Mesh, "Volume", "Select cubic IGA for a static step and set knot spacing and grading. Solve builds the spans.").short("IGA"),
+    ready("mesh.iga", "IGA Mesh", Mesh, "Volume", "Select IGA for a static step and set knot spacing and grading. Solve builds the spans.").short("IGA"),
     ready(
         "mesh.tet.generate",
         "Tet Mesh",

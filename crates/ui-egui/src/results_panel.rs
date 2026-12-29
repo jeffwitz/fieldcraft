@@ -227,9 +227,9 @@ fn legend_layout(plot: &Plot, painter: &egui::Painter, view: Rect, rect: Rect, a
     let mut step = format!("Step {}", plot.view.step);
     if let Some(surface) = plot.result.grid() {
         step.push_str(if surface.iga { " · IGA" } else { " · Grid" });
-        if surface.iga {
-            lines.push(("Sharp inner edges".into(), t.warm));
-            lines.push(("Stress peaks unqualified".into(), t.warm));
+        if surface.iga && plot.view.contour.is_some_and(Field::is_stress) {
+            lines.push(("Sampled surface stress".into(), t.warm));
+            lines.push(("Check peaks near edges and supports".into(), t.warm));
         }
     }
     if let Some((mode, value)) = plot.mode() {
@@ -1698,26 +1698,24 @@ fn iga_face_map(ui: &mut egui::Ui, plot: &Plot) {
     if plot.stale {
         return;
     }
-    let Some(links) = plot.result.grid().and_then(|g| g.native.as_ref()).and_then(|n| n.face_bindings()) else {
+    let Some(native) = plot.result.grid().and_then(|g| g.native.as_ref()) else {
+        return;
+    };
+    let Some(links) = native.face_bindings() else {
         return;
     };
     kit::divider(ui, "fc_iga_face_map");
     kit::text(ui, "IGA face map", kit::Text::Heading("fc_iga_face_map_title"));
-    let rows: Vec<_> = links
-        .iter()
-        .take(16)
-        .map(|b| {
-            vec![
-                b.name.clone(),
-                if b.support.is_some() { "Fixed".to_owned() } else { "Load".to_owned() },
-                b.spans.to_string(),
-                b.controls.to_string(),
-            ]
-        })
-        .collect();
-    crate::reply::text_table(ui, "fc_iga_face_counts", &["Face", "Use", "Spans", "Controls"], &rows);
-    if links.len() > rows.len() {
-        kit::status_line(ui, &format!("Showing {} of {}. Use results.iga.faces for all faces.", rows.len(), links.len()), kit::StatusTone::Dim);
+    if let Some((degrees, orders)) = native.parent_ranges() {
+        let range = |[a, b]: [usize; 2]| if a == b { a.to_string() } else { format!("{a}–{b}") };
+        kit::status_line(ui, &format!("Spline degree {} · Gauss order {}", range(degrees), range(orders)), kit::StatusTone::Dim);
+    }
+    // A long generated face name must not hide the role or the trace
+    // counts in a narrow side panel. Preserve the full selection on hover.
+    for b in links {
+        let role = if b.support.is_some() { "Support" } else { "Load" };
+        kit::text(ui, &b.name, kit::Text::Cell).backing_on_hover_text(&b.name);
+        kit::status_line(ui, &format!("{role} · {} spans · {} controls", b.spans, b.controls), kit::StatusTone::Dim);
     }
     kit::status_line(ui, "Controls can be shared across faces.", kit::StatusTone::Dim);
 }

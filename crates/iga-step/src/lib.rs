@@ -97,6 +97,18 @@ impl NativeField {
         }
     }
 
+    /// Actual degree range across all directions and Gauss rule range
+    /// across all parents. A native blend need not be cubic.
+    pub fn parent_ranges(&self) -> Option<([usize; 2], [usize; 2])> {
+        fn bounds(values: impl Iterator<Item = usize>) -> [usize; 2] {
+            values.fold([usize::MAX, 0], |[a, b], v| [a.min(v), b.max(v)])
+        }
+        let Live::Parents(f) = &*self.0 else {
+            return None;
+        };
+        Some((bounds(f.field.degrees().iter().flatten().copied()), bounds(f.field.quadrature_orders().iter().copied())))
+    }
+
     /// SI query. Display tessellation tolerance must not bridge a gap in a path.
     pub fn at(&self, x: [f64; 3]) -> Read {
         let spacing = match &*self.0 {
@@ -187,13 +199,16 @@ fn caps(part: &Part, exposed: &[Exposed], face: u32) -> Result<(Vec<Cap>, f64)> 
     Ok((found, sign))
 }
 
-/// Check the extra parent restrictions without building analysis volumes.
-pub fn check_parent_supports(history: &str, resolve: Grading, supports: &[Support]) -> Result<()> {
-    rounded::check_route(history, resolve, supports)
+/// Use the actual geometry route for both the live preview and solve.
+pub fn uses_parents(history: &str, resolve: Grading) -> Result<bool> {
+    rounded::uses_parents(history, resolve)
 }
 
 /// Inspect the active geometry sets before building the spline volumes.
-pub fn check_selections(part: &Part, supports: &[Support], loads: &[Vec<Load>], resolve: Grading) -> Result<()> {
+pub fn check_selections(part: &Part, supports: &[Support], loads: &[Vec<Load>], resolve: Grading, native: bool) -> Result<()> {
+    if native {
+        rounded::check_supports(supports)?;
+    }
     let loaded: BTreeSet<_> = loads.iter().flatten().filter_map(verify::face).collect();
     let mut upper = false;
     for face in loaded.iter().copied().chain(supports.iter().map(|s| s.face)) {
@@ -201,7 +216,7 @@ pub fn check_selections(part: &Part, supports: &[Support], loads: &[Vec<Load>], 
         if verify::horizontal(part, face) {
             upper |= loaded.contains(&face) && level(part, face)?.1 > 0.;
         } else {
-            verify::check_wall(part, face, matches!(resolve, Grading::NativeClamps | Grading::NativeUniform | Grading::NativeEdges))?;
+            verify::check_wall(part, face, native)?;
         }
         if loaded.contains(&face) && supports.iter().any(|b| b.face == face && b.fixed == [true; 3]) {
             return Err(refused(format!("load on fully prescribed face {}", part.face_name(face))));

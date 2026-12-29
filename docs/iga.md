@@ -1,7 +1,7 @@
 # Static analysis on spline volumes
 
 Experimental fork of FieldCraft 0.11.0 at e0652cf. The IGA adapter lives in the personal fork. The spline solver stays in
-[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/33484249a2ba1bb7c60f5011388760b5b35ea912/tools/column-elasticity).
+[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/2895429b28684aee0c71e0091ad35c4ea1c27ba6/tools/column-elasticity).
 
 ## Build in a fresh directory
 
@@ -20,10 +20,16 @@ cd fieldcraft
 Choose **Native volumes · uniform**, **Native volumes · clamp edges** or **Native volumes · clamp edges and shoulders**
 (`native_uniform`, `native_clamps`, `native_edges`). The last option adds knots
 at shoulders where an interface ends within a continuing face. Automatic cuts
-inside one prescribed Cartesian plane do not require edge grading. Supported terminal edge finishes
-also select the parent solver with `uniform` or `clamps`. Check
-`volume_solver` in the reply for `parents`. The table below describes the
-original column solver on sharp designs.
+inside one prescribed Cartesian plane do not require edge grading. For a terminal
+edge treatment, a nonvertical tool or several tool directions,
+**Uniform** and **Clamp edges** use the parent solver automatically.
+The column options for a loaded step or general re-entrant edges
+refuse on these histories. Native shoulder grading covers the end of
+a partial interface on a continuing face. Select a
+native mode explicitly to use the same analysis on sharp vertical
+columns. The stored grading remains unchanged. Check `volume_solver` in
+the reply for `parents`. The table below describes the original column
+solver on sharp vertical designs.
 
 * Restrain any number of whole faces, including adjoining faces. Choose fixed, Cartesian displacement components, symmetry or frictionless support on an axis plane. A nonzero displacement can drive an otherwise unloaded study. Multiple face sets and
   several active boundary conditions are allowed. A shared constrained
@@ -51,13 +57,25 @@ section through the four floor rounds.
 
 ## Terminal edge treatments on native parents
 
-Keep both named faces and the point on the edge in SolidCraft history.
-The native adapter can replay a whole straight stock edge, vertical
-profile corners followed by a floor finish, and a single finish along
-connected coplanar floors or at the foot of a cylindrical boss. Other
-recesses must clear the band. The named support and active wall must
-match the same connected chain. Changing a name, losing the witness
-or adding an unsupported crossing can invalidate the construction.
+Save the SolidCraft design after editing. Keep the two face names
+and a point on each selected edge in the construction history. In
+FieldCraft open the **design**, create the material, section, sets and
+step, and select **IGA Mesh** for that step. A standalone STEP import
+does not contain these operations and cannot select IGA. The optional
+**Volumes IGA** command in the SolidCraft plugin lets you inspect
+the companion separately. The solver always rebuilds from the actual
+open design, even when a companion export exists.
+
+The engine uses the kernel's common terminal selection. It can keep a
+compact upright or floor edit or resolve the same named operation on a
+temporary analysis layer. An open selection around an extrusion tries
+local placement first. Other supported cases include multiple bevels
+meeting at a vertex and an edge ending on a continuing support with a
+declared isolated singularity. Analysis cells are never written back
+to the CAD model. Unknown owners, stale witnesses, incompatible
+treatments, unresolved seams and insufficient geometric proofs refuse.
+The admission tests concern supported faces and incidence, not the
+number or names of features in a drawing.
 
 Run this group to include the heavier command tests for both the
 history and its loaded static step.
@@ -66,53 +84,38 @@ history and its loaded static step.
 cargo test --locked -p fieldcraft-engine --lib iga_native_ -- --include-ignored --test-threads=1
 ```
 
-### Optional review build for shared edge layers
+### What the solver uses
 
-Build with `./scripts/build-iga.sh --release --features fieldcraft-engine/edge-layers`.
-This Cargo feature is off by default. It replaces only terminal finish replay
-in the native analysis adapter. It does not change the stored CAD, IGA grading
-choices, or sharp models. Use the same named sets and `solve.run`. Check for
-`construction = edge_layers` and `volume_solver = parents` in the summary.
-An unsupported history in this review build returns an error without silently
-switching to an older builder.
+The normal build enables shared edge layers. The former Cargo switch
+`edge-layers` is accepted for old build scripts and has no effect.
+The step summary records `construction` and `volume_solver`. A temporary
+layer view reports `edge_layers` and `parents`. The usual choices of
+spacing and grading still apply. The model editor never changes
+a FEM step into an IGA step automatically.
 
-The kernel restores the sharp body in world space, resolves both incident
-feature names and the point on each crease, and prepares temporary parents.
-The review budget is 4096 cells. The supported histories use boxes and
-cylinders and orthogonal finish profiles. Unsupported runouts and triple
-bevels refuse. The exact trace and local orientation checks do not prove
-global coverage on arbitrary designs. The adapter still compares the
-active host geometry and verifies the selected faces, loads and reactions.
-Partial host selections must have a matching complete region cover.
-This is an experimental route for review, without stress qualification.
+Native volumes use at least cubic displacement in each direction and
+retain higher geometric degrees through eight where they occur.
+The setting reply gives the minimum degree. After the solve, `degree`
+is the maximum in use. `degree_range` and `gauss_order_range` report
+the actual extrema across parents. The Results panel also shows these
+ranges with the live IGA face map. A high degree on one parent does
+not raise the field or quadrature on its neighbours.
 
-The following test replays the original CAD operations, sets a named
-support and pressure, solves and verifies volume, reaction and energy.
-It includes successive vertical and floor rounds and a chamfered bore.
+The engine verifies the reconstructed solid, named regions, loads and
+reactions. Select full planar, cylindrical, conical, spherical or toroidal
+faces for supported native loads, including faces generated by the
+finish operation. Identity precedes geometric matching. All selected
+pieces must have an unambiguous complete cover. The pressure acts on
+the actual patch normals. A toroidal or conical pressure resultant
+uses the oriented projected area. Do not compare it with pressure
+times the scalar curved area.
 
-```sh
-cargo test --locked -p fieldcraft-engine --lib --features edge-layers \
-  iga_native_named_stock_and_pocket_finishes -- --ignored --nocapture --test-threads=1
-```
-
-For the shared-layer build, a 30 mm native uniform setting, a fixed
-negative X stock face and 0.25 MPa on the positive Y stock face gave
-the following command checks. Each integrated volume agreed with the
-analytic section integral within 0.0001 mm³ and the Y reaction was
-200 N within 0.00001 N. These coarse checks do not establish convergence.
-
-| Operation | Free unknowns | Volume in mm³ |
-|---|---:|---:|
-| Whole straight fillet | 1080 | 39982.831853 |
-| Vertical pocket rounds | 4497 | 35282.407105 |
-| Vertical rounds followed by a floor round | 7812 | 35306.384414 |
-| Bore chamfer | 4143 | 37963.200763 |
-
-With the same feature the existing `iga_native_connected_cap_finishes`
-command test also passed for a cylindrical boss foot, two different
-pocket depths, and an L pocket. The default build passed the three
-original fillet cases separately. All these checks use the engine
-directly. The graphical front end has not been exercised for this build.
+The command regressions exercise independent pressure resultants on a
+cone and a torus, through a bore, an ending, a rib foot and meeting
+bevels. Run them with the group above. A successful force and energy
+check does not establish a converged peak stress. Stress at an isolated
+singular vertex is undefined. A sharp edge of a fixed face can still
+concentrate stress even after a nearby edge is rounded.
 
 ## CAD face to analysis map
 
@@ -169,8 +172,10 @@ from display nodes, a bare STEP or the mesh of another solver.
 
 ## Transverse bores on native parents
 
-Use a native option above. Axis-aligned boxes and parallel cylinder
-tools can be drawn along X, Y or Z in either direction. A single active
+Uniform and Clamp edges choose native parents for transverse axes
+and terminal edge treatments. Native volumes also lets you request
+the parent solver on a sharp vertical design. Axis-aligned boxes and
+parallel cylinder tools can be drawn along X, Y or Z in either direction. A single active
 tool direction determines the construction frame. Suppressed tools are
 ignored. Match topological seams in that frame. Evaluate geometry checks,
 named face selection, supports, forces, pressure and gravity in the original
@@ -181,11 +186,11 @@ With two signed Cartesian directions the native route can also join two
 subhistories on a clear plane through rectangular stock. The solids keep
 the original feature IDs. The stock boundary on the internal plane is
 removed, and every new interface is checked in exact arithmetic. Select
-whole faces as usual. A split face that cuts through a native trace refuses.
+whole faces as usual. A split through a native trace needs a verified
+parameter window on every affected parent.
 The stock can include a local box extension on either side.
 
-For crossing and oblique cuts use **IGA → Native volumes** on an
-editable design. Select the face remaining after both cuts. Use its
+For crossing and oblique cuts use **IGA** on an editable design. Select the face remaining after both cuts. Use its
 usual geometry set for a pressure or support. The native solver shares
 displacement traces across internal interfaces. The solve summary exposes
 `construction` and `face_map`. Use `results.iga.faces` with the step, face
@@ -194,22 +199,31 @@ and one of its listed region indices to inspect the analysis controls.
 * For a perpendicular pair in a box, the kernel first uses the exact
   equal-radius through construction when applicable. Synchronized profile
   sections also support two blind cuts whose floors meet. The two
-  remaining bottoms retain independent feature identities. With a single
-  blind cutter the floor must still reach beyond the through drill.
+  remaining bottoms retain independent feature identities. A blind end
+  wholly inside a through void has no loadable bottom.
+* Compatible rectangular margins of the original stock and complete
+  circular openings can carry terminal rounds or bevels. Independent
+  selections may have different offsets and operations. Each generated
+  face keeps the owning operation. A contact needs a full free strip,
+  verified traces, positive depth and a resolved selection. An end
+  swallowed by a crossing is never extended into a fictitious face.
 * One inclined through drill can cut two opposite stock faces
   (`oblique_drill`). Two through drills can enter different pairs of
   opposite faces (`oblique_pair`). Their axes need not intersect or be
   perpendicular. The complete openings and the internal section grid
   must fit the stock. Both ends of each tool must clear the material.
-* Side breakouts, tilted blind tools, unresolved tangencies, transverse
-  finishes, incomplete face coverage and arbitrary attached spline
+* Side breakouts, tilted blind tools, unresolved tangencies, finishes
+  cutting through a crossing, incomplete coverage and arbitrary spline
   histories remain unsupported. Any reported `profile_bound_mm` concerns
   the generating profiles. It does not bound motion of an intersection
   curve or local stress error.
 
 On native steps the automatic chord for B-rep verification takes the
-smallest cylinder radius into account even at coarse knot spacing. A
-user-specified chord still takes precedence. Area, vector area and
+smallest cylinder, sphere or minor torus radius into account even at
+coarse knot spacing. A user-specified chord still takes precedence.
+The mesh surface hierarchy filters the triangles whose closed bounding
+boxes can meet each native witness. The same distance test and all
+witnesses are retained. Area, vector area and
 centroid checks remain mandatory. If these checks fail, inspect the
 named fragment and the reported native and faceted measures before
 changing the study.
@@ -254,7 +268,8 @@ the trivariate body against its B-rep and resolve the selected faces.
 2. Select **Faces** on the design, create named sets and use the standard
    loads and boundary conditions on them. Keep the same sets, material,
    solid section and active conditions when changing the analysis method.
-3. Create a static step. **Mesh → IGA** selects cubic IGA and edits knot
+3. Create a static step. **Mesh → IGA** selects IGA with minimum degree three.
+   Each direction retains any higher native degree through eight. Edit knot
    spacing in the display length unit. Blank uses the diagonal divided by
    24. **Uniform** works with any supported load. **At loaded steps**
    grades towards an inner corner below a loaded upper level. The same
@@ -267,6 +282,28 @@ the trivariate body against its B-rep and resolve the selected faces.
    reactions. The display triangles are a sampling surface. Sharp
    re-entrant stress peaks are unqualified. Recompute after changing
    the design, loads or method, and after reopening a project.
+
+### Sending updates from SolidCraft
+
+Start the paired launcher from the kernel's
+[design handoff](https://github.com/jeffwitz/SolidCraftTrivariate/blob/2895429b28684aee0c71e0091ad35c4ea1c27ba6/docs/capabilities/fieldcraft-handoff.md).
+In **Model** choose **FieldCraft** to open the first study. Define its
+conditions in FieldCraft using the normal face sets. After editing a
+dimension in SolidCraft, send the design again. The same window opens
+the revised design with the standard `geometry.open` keep policy. The
+previous solution becomes unavailable. Review stale sets, check the
+model and press **Solve**. **Open a new study** opens a different window
+and moves the link there. An unrelated project or a closed study is
+never selected automatically. **Volumes IGA** in SolidCraft only
+exports the local volume companion.
+
+The launcher alone supplies `--solidcraft-session` and an inherited
+input stream to the paired child. An update names a generated folder
+under that private session, never a command or an arbitrary path. The
+desktop waits for jobs and prompts to finish and checks the active
+document before opening the fixed design file. This path requires no
+control port. It rebuilds and verifies the design on the receiving side.
+It cannot verify an unsaved remote boundary independently of that replay.
 
 ### Automation
 
