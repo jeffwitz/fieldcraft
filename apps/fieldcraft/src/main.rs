@@ -14,6 +14,7 @@
 mod control_server;
 #[cfg(windows)]
 mod native_crash;
+mod paired;
 mod terminate;
 mod update;
 mod usage;
@@ -88,6 +89,7 @@ type LossState = (bool, u64, bool, bool);
 
 struct App {
     app: ModelApp,
+    pair: Option<paired::Pair>,
     /// Autosave for crash recovery (`None` when the recovery folder is unavailable).
     autosaver: Option<Autosaver>,
     /// App time of the last autosave check.
@@ -194,6 +196,9 @@ impl eframe::App for App {
             );
         }
         self.app.logic(ctx);
+        if let Some(pair) = &mut self.pair {
+            pair.poll(&mut self.app);
+        }
         if let Some(message) = self.app.take_graphics_loss() {
             self.graphics_lost(ctx, &message);
         } else if self.told_loss.is_some_and(|told| told != self.loss_state()) {
@@ -350,6 +355,8 @@ fn renderer(info: &wgpu::AdapterInfo) -> String {
 /// Command-line options.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Args {
+    /// A private pipe from the desktop companion for the initial design only.
+    paired: bool,
     /// The sample to open (`--sample [NAME]`).
     sample: Option<String>,
     control: Option<u16>,
@@ -376,6 +383,7 @@ fn parse_args(args: impl IntoIterator<Item = String>, env_port: Option<String>) 
                 }
                 out.sample = Some(name.unwrap_or_else(|| "parts".into()));
             }
+            "--solidcraft-session" => out.paired = true,
             "--control" => {
                 let port = args.next().ok_or("--control needs a port")?;
                 out.control = Some(port.parse().map_err(|_| format!("--control: `{port}` is not a port number"))?);
@@ -391,6 +399,9 @@ fn parse_args(args: impl IntoIterator<Item = String>, env_port: Option<String>) 
             other if other.starts_with('-') => return Err(format!("unknown argument `{other}`\n{USAGE}")),
             file => out.files.push(file.to_string()),
         }
+    }
+    if out.paired && (out.files.len() != 1 || out.sample.is_some()) {
+        return Err("--solidcraft-session requires exactly one SolidCraft design".into());
     }
     Ok(Some(out))
 }
@@ -563,7 +574,16 @@ fn creator(args: Args, crashed: Vec<crash::Summary>, samples: u16) -> eframe::Ap
         });
         app.announce_crashes(&crashed);
         crash::phase("first frame");
-        Ok(Box::new(App { app, autosaver, autosaved_at: 0.0, told_loss: None, frames: 0, global_coords_ok: None, usage }))
+        let pair = if args.paired {
+            let pair = paired::Pair::new(&args.files[0], cc.egui_ctx.clone());
+            if pair.is_none() {
+                app.set_status("Unable to pair with SolidCraft. Open the design manually to update it.", true);
+            }
+            pair
+        } else {
+            None
+        };
+        Ok(Box::new(App { app, pair, autosaver, autosaved_at: 0.0, told_loss: None, frames: 0, global_coords_ok: None, usage }))
     })
 }
 
@@ -615,10 +635,13 @@ mod tests {
         assert_eq!(parse(&[], None), Ok(Some(Args::default())));
         assert_eq!(
             parse(&["--sample", "--control", "7070"], None),
-            Ok(Some(Args { sample: Some("parts".into()), control: Some(7070), files: vec![] }))
+            Ok(Some(Args { paired: false, sample: Some("parts".into()), control: Some(7070), files: vec![] }))
         );
         assert_eq!(parse(&[], Some("9000")), Ok(Some(Args { control: Some(9000), ..Default::default() })));
         assert_eq!(parse(&[], Some("nope")), Ok(Some(Args::default())));
+        assert!(parse(&["--solidcraft-session"], None).is_err());
+        assert!(parse(&["--solidcraft-session", "a.sc", "b.sc"], None).is_err());
+        assert!(parse(&["--solidcraft-session", "a.sc"], None).unwrap().unwrap().paired);
         assert!(parse(&["--control"], None).is_err());
         assert!(parse(&["--control", "99999"], None).is_err());
         assert!(parse(&["--frobnicate"], None).is_err());
