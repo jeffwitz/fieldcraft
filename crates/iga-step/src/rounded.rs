@@ -248,9 +248,7 @@ pub(super) fn try_solve(p: &Problem) -> Result<Option<Solved>> {
         _ => return Err(refused("select native_uniform, native_clamps or native_edges for native volumes")),
     };
     let tags = p.supports.iter().map(|bc| bc.face).chain(p.loads.iter().flatten().filter_map(verify::face)).collect();
-    let plan = Construction::from_operations(source, edit).map_err(refused)?;
-    let (route, bound) = plan.description();
-    let body = native_body(p, plan, &tags)?;
+    let (body, route, bound) = construct(p, source, edit, &tags)?;
     let geometry = Geometry::new(&body, ORDER).map_err(|e| refused(e.to_string()))?;
     verify::geometry(p, geometry.volume, &geometry.boundary)?;
     let groups = selected(p, &body, &geometry, tags)?;
@@ -275,6 +273,27 @@ pub(super) fn try_solve(p: &Problem) -> Result<Option<Solved>> {
     result.construction = route;
     result.profile_bound_mm = bound;
     Ok(Some(result))
+}
+
+fn construct(
+    p: &Problem,
+    source: solidcraft_trivariate::json::Json,
+    edit: Option<FloorRound>,
+    tags: &BTreeSet<u32>,
+) -> Result<(WideNurbsBody, &'static str, Option<String>)> {
+    #[cfg(feature = "edge-layers")]
+    if let Some(finish) = edit.as_ref() {
+        // Restore the sharp operand to world space before resolving named
+        // edges. Old wall indices are invalid after the layer insertion.
+        // The regular geometry, face and resultant checks still run below.
+        const ANALYSIS_CELL_LIMIT: usize = 4096;
+        let sharp = Construction::from_operations(source, None).map_err(refused)?.build().map_err(refused)?;
+        let view = finish.analysis_layers(&sharp, ANALYSIS_CELL_LIMIT).map_err(refused)?;
+        return Ok((view.body, "edge_layers", None));
+    }
+    let plan = Construction::from_operations(source, edit).map_err(refused)?;
+    let (route, bound) = plan.description();
+    Ok((native_body(p, plan, tags)?, route, bound))
 }
 
 fn native_body(p: &Problem, plan: Construction, tags: &BTreeSet<u32>) -> Result<WideNurbsBody> {

@@ -1,7 +1,7 @@
 # Static analysis on spline volumes
 
 Experimental fork of FieldCraft 0.11.0 at e0652cf. The IGA adapter lives in the personal fork. The spline solver stays in
-[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/9edad5f08eb4c95811f3e867656d3aaec1d4dc5f/tools/column-elasticity).
+[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/33484249a2ba1bb7c60f5011388760b5b35ea912/tools/column-elasticity).
 
 ## Build in a fresh directory
 
@@ -65,6 +65,54 @@ history and its loaded static step.
 ```sh
 cargo test --locked -p fieldcraft-engine --lib iga_native_ -- --include-ignored --test-threads=1
 ```
+
+### Optional review build for shared edge layers
+
+Build with `./scripts/build-iga.sh --release --features fieldcraft-engine/edge-layers`.
+This Cargo feature is off by default. It replaces only terminal finish replay
+in the native analysis adapter. It does not change the stored CAD, IGA grading
+choices, or sharp models. Use the same named sets and `solve.run`. Check for
+`construction = edge_layers` and `volume_solver = parents` in the summary.
+An unsupported history in this review build returns an error without silently
+switching to an older builder.
+
+The kernel restores the sharp body in world space, resolves both incident
+feature names and the point on each crease, and prepares temporary parents.
+The review budget is 4096 cells. The supported histories use boxes and
+cylinders and orthogonal finish profiles. Unsupported runouts and triple
+bevels refuse. The exact trace and local orientation checks do not prove
+global coverage on arbitrary designs. The adapter still compares the
+active host geometry and verifies the selected faces, loads and reactions.
+Partial host selections must have a matching complete region cover.
+This is an experimental route for review, without stress qualification.
+
+The following test replays the original CAD operations, sets a named
+support and pressure, solves and verifies volume, reaction and energy.
+It includes successive vertical and floor rounds and a chamfered bore.
+
+```sh
+cargo test --locked -p fieldcraft-engine --lib --features edge-layers \
+  iga_native_named_stock_and_pocket_finishes -- --ignored --nocapture --test-threads=1
+```
+
+For the shared-layer build, a 30 mm native uniform setting, a fixed
+negative X stock face and 0.25 MPa on the positive Y stock face gave
+the following command checks. Each integrated volume agreed with the
+analytic section integral within 0.0001 mm³ and the Y reaction was
+200 N within 0.00001 N. These coarse checks do not establish convergence.
+
+| Operation | Free unknowns | Volume in mm³ |
+|---|---:|---:|
+| Whole straight fillet | 1080 | 39982.831853 |
+| Vertical pocket rounds | 4497 | 35282.407105 |
+| Vertical rounds followed by a floor round | 7812 | 35306.384414 |
+| Bore chamfer | 4143 | 37963.200763 |
+
+With the same feature the existing `iga_native_connected_cap_finishes`
+command test also passed for a cylindrical boss foot, two different
+pocket depths, and an L pocket. The default build passed the three
+original fillet cases separately. All these checks use the engine
+directly. The graphical front end has not been exercised for this build.
 
 ## CAD face to analysis map
 

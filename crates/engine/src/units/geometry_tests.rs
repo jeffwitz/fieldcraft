@@ -668,10 +668,19 @@ fn iga_native_component_planes_in_world_frame() {
 #[test]
 #[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
 fn iga_native_named_stock_and_pocket_finishes() {
-    for source in [
-        include_str!("../../tests/data/arete_haute_R1.json"),
-        include_str!("../../tests/data/usinage_coins_R4_seuls.json"),
-        include_str!("../../tests/data/usinage_coins_R4_fond_R1.json"),
+    let pi = std::f64::consts::PI;
+    let a = 1. - pi / 4.;
+    let pocket = 40000. - 6. * (800. - 64. * a);
+    // Integrate the area lost from the rounded pocket over the unit
+    // floor radius, with inset d and area change perimeter*d - pi*d².
+    let floor = (88. + 8. * pi) * a - pi * (5. / 3. - pi / 2.);
+    for (source, expected) in [
+        (include_str!("../../tests/data/arete_haute_R1.json"), 40000. - 80. * a),
+        (include_str!("../../tests/data/usinage_coins_R4_seuls.json"), pocket),
+        (include_str!("../../tests/data/usinage_coins_R4_fond_R1.json"), pocket + floor),
+        // Integrate the flared bore at radius 8 + z on its last millimetre.
+        #[cfg(feature = "edge-layers")]
+        (include_str!("../../tests/data/g_trou_chanfrein_1.json"), 40000. - pi * (640. + 8. + 1. / 3.)),
     ] {
         let input: Value = serde_json::from_str(source).unwrap();
         let (_dir, mut s) = design(input["script"]["commands"].clone());
@@ -679,6 +688,12 @@ fn iga_native_named_stock_and_pocket_finishes() {
         s.execute("model.step.edit", &json!({"name":"Combined","loads":["PY"],"boundary_conditions":["HoldX"]})).unwrap();
         let reply = s.execute("solve.run", &json!({})).unwrap();
         let r = &reply["steps"][0]["summary"];
+        #[cfg(feature = "edge-layers")]
+        {
+            assert_eq!(r["construction"], "edge_layers", "{r}");
+            eprintln!("Edge layers volume={} unknowns={} energy={} reaction={}", r["volume"], r["unknowns"], r["strain_energy"], r["reaction_total"]);
+        }
+        assert!((r["volume"].as_f64().unwrap() - expected).abs() < 1e-4, "{r}");
         assert_eq!(r["volume_solver"], "parents");
         assert!((r["reaction_total"][1].as_f64().unwrap() - 200.).abs() < 1e-5, "{r}");
         assert!(r["strain_energy"].as_f64().unwrap() > 0.);
