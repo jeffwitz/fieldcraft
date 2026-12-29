@@ -1,7 +1,7 @@
 # Static analysis on spline volumes
 
 Experimental fork of FieldCraft 0.11.0 at e0652cf. The IGA adapter lives in the personal fork. The spline solver stays in
-[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/2895429b28684aee0c71e0091ad35c4ea1c27ba6/tools/column-elasticity).
+[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/02bbf90a9bc768fccae4215461969f2d37a7976c/tools/column-elasticity).
 
 ## Build in a fresh directory
 
@@ -296,7 +296,7 @@ the trivariate body against its B-rep and resolve the selected faces.
 ### Sending updates from SolidCraft
 
 Start the paired launcher from the kernel's
-[design handoff](https://github.com/jeffwitz/SolidCraftTrivariate/blob/2895429b28684aee0c71e0091ad35c4ea1c27ba6/docs/capabilities/fieldcraft-handoff.md).
+[design handoff](https://github.com/jeffwitz/SolidCraftTrivariate/blob/02bbf90a9bc768fccae4215461969f2d37a7976c/docs/capabilities/fieldcraft-handoff.md).
 In **Model** choose **FieldCraft** to open the first study. Define its
 conditions in FieldCraft using the normal face sets. After editing a
 dimension in SolidCraft, send the design again. The same window opens
