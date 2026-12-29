@@ -3,11 +3,12 @@
 //! reads the model as `solve.static.grid` does and keeps its result the same way.
 
 use fieldcraft_fcm::Options;
-use fieldcraft_fcm_step::{Body, MAX_AT};
+use fieldcraft_fcm_step::{Body, MAX_AT, Part};
 use fieldcraft_iga_step::{Problem, RELATIVE_SPACING};
 use fieldcraft_mesh::MIN_RELATIVE_TOLERANCE;
 use fieldcraft_solver::StaticResult;
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 use super::opt;
 use super::static_grid::{bodies, length_in, part, refused, settled};
@@ -57,6 +58,45 @@ enum Action {
     Checklist,
     CheckFaces,
     Solve,
+}
+
+/// A single, immutable tessellation shared by snapshots of the study. Neither the
+/// selected sets nor anything derived from a load, the mesh or a solve is cached.
+/// DesignStamp holds a weak identity, including splits, name changes and edits.
+pub(crate) struct IgaWall {
+    design: DesignStamp,
+    tolerance: f64,
+    surface: Arc<Part>,
+}
+
+impl std::fmt::Debug for IgaWall {
+    fn fmt(&self, fmt: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        fmt.debug_struct("IgaWall").field("tolerance", &self.tolerance).finish_non_exhaustive()
+    }
+}
+
+impl Session {
+    /// Only single-body designs reach IGA. Obtain the shape from the very same
+    /// immutable design that we stamp, even when two bodies would share a name.
+    pub(crate) fn iga_part(&self, tolerance: f64) -> Result<Arc<Part>> {
+        let design = self.design.as_ref().ok_or_else(|| refused("no open design".into()))?;
+        let [shape] = design.bodies.as_slice() else {
+            return Err(refused("IGA requires a design with one solid body".into()));
+        };
+        fieldcraft_model::progress::check()?;
+        if let Ok(guard) = self.iga_wall.lock() {
+            if let Some(hit) = guard.as_ref().filter(|hit| hit.tolerance == tolerance && hit.design.is(Some(design))) {
+                return Ok(hit.surface.clone());
+            }
+        }
+        // Never hold the session lock while meshing. Concurrent misses can
+        // compute independently. Each caller returns its own matching result.
+        let surface = Arc::new(part(shape, tolerance)?);
+        if let Ok(mut guard) = self.iga_wall.lock() {
+            *guard = Some(IgaWall { design: DesignStamp::of(Some(design)), tolerance, surface: surface.clone() });
+        }
+        Ok(surface)
+    }
 }
 
 impl Session {
@@ -161,7 +201,7 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
             chord.max(MIN_RELATIVE_TOLERANCE * diagonal)
         }
     };
-    let part = part(shape, tolerance)?;
+    let part = s.iga_part(tolerance)?;
     let body = [Body { part: &part, material: &material, material_name, options: &options, tolerance }];
     let supports = fieldcraft_fcm_step::iga_supports(model, &[&part], step, warnings)?.pop().unwrap_or_default();
     let mut loads = vec![];

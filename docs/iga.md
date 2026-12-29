@@ -221,6 +221,12 @@ and one of its listed region indices to inspect the analysis controls.
 On native steps the automatic chord for B-rep verification takes the
 smallest cylinder, sphere or minor torus radius into account even at
 coarse knot spacing. A user-specified chord still takes precedence.
+During a check followed by a solve the engine can reuse the same
+verification surface for the identical in-memory design and chord.
+Even a one-unit change in the last place of the chord forces a rebuild.
+Changing the design, including a split or rename, invalidates the key.
+There is one such surface across session snapshots. The selected sets,
+loads, constraints, body agreement checks and solve are computed anew.
 The mesh surface hierarchy filters the triangles whose closed bounding
 boxes can meet each native witness. The same distance test and all
 witnesses are retained. Area, vector area and

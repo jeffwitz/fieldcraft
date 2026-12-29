@@ -1097,3 +1097,27 @@ fn iga_native_curved_face_seams_cross_parent_boundaries() {
         assert!((r["reaction_total"][i].as_f64().unwrap() - x).abs() < 1e-5, "{r}");
     }
 }
+
+#[test]
+fn iga_verification_surface_uses_the_design_identity_and_exact_chord() {
+    use std::sync::Arc;
+    let (_dir, session) = block(MM);
+    let unchanged = session.clone();
+    let mut edited = session.clone();
+    let tolerance = 0.0001_f64;
+    let initial = session.iga_part(tolerance).unwrap();
+    assert!(Arc::ptr_eq(&initial, &unchanged.iga_part(tolerance).unwrap()));
+
+    // A one-ULP difference must never return the coarser tessellation.
+    let different = edited.iga_part(tolerance.next_down()).unwrap();
+    assert!(!Arc::ptr_eq(&initial, &different));
+    assert!(Arc::ptr_eq(&different, &unchanged.iga_part(tolerance.next_down()).unwrap()));
+
+    // Replay and undo can yield the same name on a different immutable design.
+    edited.design = edited.design.as_deref().map(|d| Arc::new(d.clone()));
+    let rebuilt = edited.iga_part(tolerance.next_down()).unwrap();
+    assert!(!Arc::ptr_eq(&different, &rebuilt));
+    assert!(!Arc::ptr_eq(&rebuilt, &unchanged.iga_part(tolerance.next_down()).unwrap()));
+    edited.design = None;
+    assert!(edited.iga_part(tolerance.next_down()).is_err());
+}

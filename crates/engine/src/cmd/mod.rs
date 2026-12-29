@@ -75,6 +75,7 @@ mod spacemouse;
 pub mod spacemouse_driver;
 mod static_grid;
 mod static_iga;
+pub(crate) use static_iga::IgaWall;
 pub(crate) mod stitch;
 mod supports;
 mod symmetry;
