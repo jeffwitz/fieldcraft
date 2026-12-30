@@ -4171,7 +4171,8 @@ pub const NATIVE_HEX: &[Field] = &[
         "Grading",
         &[("uniform", "Uniform"), ("clamps", "Clamp edges"), ("reentrant", "Re-entrant edges"), ("edges", "Clamps and re-entrant edges")],
     )
-    .def(r#""uniform""#),
+    .def(r#""uniform""#)
+    .help("Keep the target size or refine near the edges of fixed faces, re-entrant edges, or both. Levels control the refinement."),
     reference("step", "Static step", C::Step)
         .help("For clamp grading, use the fixed geometry faces on this step. Select a step when there are several."),
     int("levels", "Edge levels", 1, 3)
