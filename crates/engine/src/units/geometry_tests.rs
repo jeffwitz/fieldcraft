@@ -1377,3 +1377,37 @@ fn iga_native_round_wall_pullback_keeps_probes_out_of_the_void() {
         assert!(pair[1]["displacement"].is_null() && pair[1]["stress"].is_null(), "{pair:?}");
     }
 }
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn iga_native_tangent_wall_covers_display_without_extending_the_solid() {
+    // All four transitions are loaded. The tessellated design contains
+    // chord samples on the void side near the lower tangent of the arc.
+    let input: Value = serde_json::from_str(include_str!("../../tests/data/poche_et_trou_R1.json")).unwrap();
+    let (_dir, mut s) = design(input["script"]["commands"].clone());
+    native_load_step(&mut s, "Body1", "F1:-z", "F1:-y");
+    let mut loads = vec![];
+    for (i, side) in ["+x", "+y", "-x", "-y"].into_iter().enumerate() {
+        let face = format!("F4:blend(F2:{side}|F2:-z)");
+        let set = format!("Transition{i}");
+        let load = format!("Pressure{i}");
+        s.execute("model.set.create", &json!({"name":set,"geometry":[{"body":"Body1","face":face}]})).unwrap();
+        s.execute("model.load.create", &json!({"name":load,"type":"pressure","set":set,"magnitude":1. + i as f64 / 32.})).unwrap();
+        loads.push(load);
+    }
+    s.execute("model.step.edit", &json!({"name":"Combined","loads":loads,"boundary_conditions":["HoldX"]})).unwrap();
+    // Independently project a reported chord sample onto the unit cylinder.
+    let chord = [59.05338683577013_f64, 20., 4.002858324251071];
+    let (a, b) = (chord[0] - 59., chord[2] - 5.);
+    let r = a.hypot(b);
+    assert!(r < 1.);
+    let on = [59. + a / r, chord[1], 5. + b / r];
+    let answer = s.execute("solve.static.iga", &json!({"step":"Combined","spacing":30.,"at":[on,chord]})).unwrap();
+    let counts = &answer["surface_readings"];
+    assert_eq!(counts["unresolved"], 0);
+    assert_eq!(counts["with_stress"], answer["samples"]);
+    let points = &answer["points"];
+    assert!(points[0]["displacement"].is_array() && points[0]["stress"].is_array());
+    assert_eq!(points.as_array().unwrap().len(), 2);
+    assert!(points[1]["displacement"].is_null() && points[1]["stress"].is_null());
+}

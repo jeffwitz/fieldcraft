@@ -1,7 +1,7 @@
 # Static analysis on spline volumes
 
 Experimental fork of FieldCraft 0.11.0 at e0652cf. The IGA adapter lives in the personal fork. The spline solver stays in
-[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/5f025defc8384043ff53446013bbb9a06ac5f8a3/tools/column-elasticity).
+[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/f69e118fa02516b0305dd05a92438a1c7557c75f/tools/column-elasticity).
 
 ## Build in a fresh directory
 
@@ -320,7 +320,7 @@ the trivariate body against its B-rep and resolve the selected faces.
 ### Sending updates from SolidCraft
 
 Start the paired launcher from the kernel's
-[design handoff](https://github.com/jeffwitz/SolidCraftTrivariate/blob/5f025defc8384043ff53446013bbb9a06ac5f8a3/docs/capabilities/fieldcraft-handoff.md).
+[design handoff](https://github.com/jeffwitz/SolidCraftTrivariate/blob/f69e118fa02516b0305dd05a92438a1c7557c75f/docs/capabilities/fieldcraft-handoff.md).
 In **Model** choose **FieldCraft** to open the first study. Define its
 conditions in FieldCraft using the normal face sets. After editing a
 dimension in SolidCraft, send the design again. The same window opens
@@ -450,6 +450,9 @@ reopen a study saved with this additional grading choice.
 ### Boundary readings
 
 The display samples the tessellated design with its own chord envelope.
+When an inverse step hits a span limit, the solver can retry on
+the limiting face or edge in physical space. It checks the recovered
+point against the rational volume using the same allowed distance.
 Point requests and native paths use the tighter physical query envelope.
 A point just inside a hole can have no result even where a display
 triangle runs across it. The reply reports `surface_readings` with
