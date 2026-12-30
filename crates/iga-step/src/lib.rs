@@ -168,6 +168,11 @@ impl NativeField {
         self.spacing_mm() * MM
     }
 
+    /// The edge option produced exactly the support-only knot vectors.
+    pub fn redundant_edges(&self) -> bool {
+        matches!(&self.0, Live::Parents(f) if f.field.redundant_edges)
+    }
+
     /// Only at an isolated map zero, retain the displacement without
     /// reporting a stress from the last nonsingular inverse iterate.
     pub fn isolated_displacement(&self, x: [f64; 3]) -> Option<[f64; 3]> {
