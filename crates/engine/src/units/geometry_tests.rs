@@ -1496,3 +1496,73 @@ fn iga_material_layers_with_a_remote_support() {
     assert!((r["reaction_total"][0].as_f64().unwrap() - 1200.).abs() < 1e-5);
     assert!(r["strain_energy"].as_f64().unwrap() > 0.);
 }
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn iga_pressure_on_a_bevel_after_an_incident_finish() {
+    // At depth z a rounded end shortens the diagonal by sqrt(2)*q(z).
+    // For an open entry the second chamfer extends the first one instead.
+    // Check both active names under distinct pressures. The second rail
+    // spans 34 on the boss, 32+2q over the floor and 30-2q on entry.
+    // Integrate over z for the Y reaction and over q for the Z reaction.
+    let a = 1. - std::f64::consts::PI / 4.;
+    let b = 5. / 3. - std::f64::consts::PI / 2.;
+    let first = "F3:blend(F2:-x|F2:-y)";
+    for (source, subsequent, projected, [y, z], volume) in [
+        (
+            include_str!("../../tests/data/beveled_boss.json"),
+            "F4:blend(F2:+z|F2:-y)",
+            -(4. * 10. - 2. * a),
+            [-34., 34.],
+            88. * 62. * 18. + (38. * 27. - 8.) * 10. - 2. * 61. * a + 2. * b,
+        ),
+        (
+            include_str!("../../tests/data/beveled_pocket.json"),
+            "F4:blend(F2:-y|F2:-z)",
+            4. * 6. - a,
+            [32. + 2. * a, 33.],
+            40000. - (40. * 20. - 32.) * 6. + 32. * a + b,
+        ),
+        (
+            include_str!("../../tests/data/beveled_rim.json"),
+            "F4:blend(F1:+z|F2:-y)",
+            5. * 6. + 0.125,
+            [14.75, 14.75],
+            40000. - (40. * 26. - 50.) * 6. - 30. * 0.125 + 0.125 / 3.,
+        ),
+    ] {
+        let input: Value = serde_json::from_str(source).unwrap();
+        let (_dir, mut s) = design(input["script"]["commands"].clone());
+        native_load_step(&mut s, "Body1", "F1:-z", "F1:-y");
+        s.execute("model.set.create", &json!({"name":"Diagonal","geometry":[{"body":"Body1","face":first}]})).unwrap();
+        s.execute("model.load.create", &json!({"name":"Push","type":"pressure","set":"Diagonal","magnitude":1.0})).unwrap();
+        s.execute("model.set.create", &json!({"name":"Band","geometry":[{"body":"Body1","face":subsequent}]})).unwrap();
+        s.execute("model.load.create", &json!({"name":"Second","type":"pressure","set":"Band","magnitude":0.25})).unwrap();
+        s.execute("model.step.edit", &json!({"name":"Combined","loads":["Push","Second"],"boundary_conditions":["HoldX"]})).unwrap();
+        s.execute("mesh.iga", &json!({"step":"Combined","spacing":30})).unwrap();
+        let reply = s.execute("solve.run", &json!({})).unwrap();
+        let r = &reply["steps"][0]["summary"];
+        eprintln!(
+            "after {subsequent} volume={} unknowns={} energy={} reaction={}",
+            r["volume"], r["unknowns"], r["strain_energy"], r["reaction_total"]
+        );
+        assert_eq!(r["construction"], "edge_layers");
+        assert_eq!(r["volume_solver"], "parents");
+        assert!((r["volume"].as_f64().unwrap() - volume).abs() < 1e-4, "{r}");
+        assert!(r["strain_energy"].as_f64().unwrap() > 0.);
+        for (i, expected) in [projected, projected + 0.25 * y, 0.25 * z].into_iter().enumerate() {
+            assert!((r["reaction_total"][i].as_f64().unwrap() - expected).abs() < 1e-5, "{r}");
+            assert!((r["applied_total"][i].as_f64().unwrap() + expected).abs() < 1e-5, "{r}");
+        }
+        let mut sets = Vec::new();
+        for name in [first, subsequent] {
+            let map = s.execute("results.iga.faces", &json!({"step":"Combined","face":name})).unwrap();
+            let face = &map["faces"][0];
+            assert!(face["spans"].as_u64().unwrap() > 0);
+            let regions = face["regions"].as_array().unwrap().clone();
+            assert!(!regions.is_empty());
+            sets.push(regions);
+        }
+        assert!(sets[0].iter().all(|region| !sets[1].contains(region)));
+    }
+}
