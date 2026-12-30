@@ -534,6 +534,11 @@ fn iga_native_spacing_obeys_the_saved_choice() {
     let expected = (101.6_f64.powi(2) + 50.8_f64.powi(2) + 25.4_f64.powi(2)).sqrt() / 24.;
     assert!((summary["spacing"].as_f64().unwrap() - expected).abs() < 1e-8, "{summary}");
     assert_eq!(json!(s.model.steps()), automatic);
+    let links = s.execute("results.iga.faces", &json!({"step":"Combined"})).unwrap();
+    assert!((links["spacing"].as_f64().unwrap() - expected).abs() < 1e-8);
+    for f in links["faces"].as_array().unwrap() {
+        assert_eq!(f["trace_degree_range"], json!([3, 3]));
+    }
 }
 
 #[test]
@@ -551,6 +556,8 @@ fn iga_native_load_sets_and_activation() {
     assert_eq!(direct["volume_solver"], "parents");
     assert_eq!(direct["automatic_spacing"], false);
     assert!((direct["spacing"].as_f64().unwrap() - 40.).abs() < 1e-8);
+    let links = s.execute("results.iga.faces", &json!({"step":"Combined"})).unwrap();
+    assert!((links["spacing"].as_f64().unwrap() - 40.).abs() < 1e-8);
     assert!((direct["applied_total"][2].as_f64().unwrap() - weight).abs() < 1e-8);
 }
 
@@ -1079,6 +1086,30 @@ fn iga_native_pressures_on_the_selected_analytic_blend_use_the_projected_area() 
         }
         let map = s.execute("results.iga.faces", &json!({"step":"Combined","face":name})).unwrap();
         assert!(map["faces"][0]["spans"].as_u64().unwrap() > 0);
+        // Accumulate both tangents from the actual parent address of
+        // each region. Do not copy the volume range to every face.
+        let mut tangents = Vec::new();
+        for id in map["faces"][0]["regions"].as_array().unwrap() {
+            let page = s.execute("results.iga.faces", &json!({"step":"Combined","face":name,"region":id})).unwrap();
+            let trace = &page["trace"];
+            assert!(page["windows"].is_null());
+            let matches: Vec<_> = map["windows"].as_array().unwrap().iter().filter(|w| w["region"] == *id).collect();
+            assert_eq!(matches.len(), 1);
+            for k in ["parent", "parent_id", "axis", "upper", "domain", "degrees"] {
+                assert_eq!(matches[0][k], trace[k]);
+            }
+            let normal = trace["axis"].as_u64().unwrap() as usize;
+            for (j, p) in trace["degrees"].as_array().unwrap().iter().enumerate() {
+                if j != normal {
+                    tangents.push(p.as_u64().unwrap());
+                }
+            }
+        }
+        let expected = json!([tangents.iter().min().unwrap(), tangents.iter().max().unwrap()]);
+        assert_eq!(map["faces"][0]["trace_degree_range"], expected);
+        if name == sphere {
+            assert_eq!(expected[1], 5);
+        }
     }
 }
 

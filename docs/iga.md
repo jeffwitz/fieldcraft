@@ -100,7 +100,22 @@ retain higher geometric degrees through eight where they occur.
 The setting reply gives the minimum degree. After the solve, `degree`
 is the maximum in use. `degree_range` and `gauss_order_range` report
 the actual extrema across parents. The Results panel also shows these
-ranges with the live IGA face map. A high degree on one parent does
+ranges with the live IGA face map. Base spacing is the effective target
+before local grading and knot insertion. Each active face reports its own
+minimum and maximum degree over both tangents of all its selected trace
+windows. Omit the direction normal to each window, even on a curved face.
+The `results.iga.faces` command returns that interval as
+`trace_degree_range` and the target as `spacing` in display units.
+Without a region filter the reply also returns `windows`, one compact
+address per active region. Join a selected face to these rows using
+`regions` in the same solve. To locate its trace on a companion generated
+from the same history, use the parent ID, axis, upper or lower side and
+both rational parameter intervals. A seam between named faces can
+subdivide an original rectangle. A region number alone is local to the
+solve. Never use it to index another export. Request the region page to
+see the knots and coefficients.
+
+A high degree on one parent does
 not raise the field or quadrature on its neighbours. Separately, a
 parent with a certified isolated vertex zero receives at least order 12
 and its direct trace neighbours at least 10. This reduces local integration

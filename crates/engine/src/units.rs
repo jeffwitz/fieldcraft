@@ -606,6 +606,7 @@ pub const REPLIES: &[(&str, &[(&str, Dim)])] = &[
     (
         "results.iga.faces",
         &[
+            ("/spacing", Dim::Length),
             ("/faces/*/area", Dim::Area),
             ("/trace/controls/*/area", Dim::Area),
             ("/trace/controls/*/vector_area", Dim::Area),

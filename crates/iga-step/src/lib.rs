@@ -6,7 +6,7 @@
 
 mod rounded;
 mod transfer;
-pub use transfer::{Binding, Coefficient, TracePage};
+pub use transfer::{Binding, Coefficient, TracePage, TraceWindow};
 mod verify;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -135,13 +135,22 @@ impl NativeField {
         Some((bounds(f.field.degrees().iter().flatten().copied()), bounds(f.field.quadrature_orders().iter().copied())))
     }
 
-    /// SI query. Display tessellation tolerance must not bridge a gap in a path.
-    pub fn at(&self, x: [f64; 3]) -> Read {
-        let spacing = match &*self.0 {
+    fn spacing_mm(&self) -> f64 {
+        match &*self.0 {
             Live::Columns(f) => f.spacing(),
             Live::Parents(f) => f.spacing,
-        };
-        self.0.read(x, f64::EPSILON.sqrt() * spacing)
+        }
+    }
+
+    /// Base spacing used to construct the field, in metres. Grading and
+    /// geometric breaks can introduce shorter individual intervals.
+    pub fn base_spacing(&self) -> f64 {
+        self.spacing_mm() * MM
+    }
+
+    /// SI query. Display tessellation tolerance must not bridge a gap in a path.
+    pub fn at(&self, x: [f64; 3]) -> Read {
+        self.0.read(x, f64::EPSILON.sqrt() * self.spacing_mm())
     }
 }
 pub struct Solved {

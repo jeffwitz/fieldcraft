@@ -1706,12 +1706,13 @@ fn iga_face_map(ui: &mut egui::Ui, plot: &Plot) {
     };
     kit::divider(ui, "fc_iga_face_map");
     kit::text(ui, "IGA face map", kit::Text::Heading("fc_iga_face_map_title"));
+    let range = |[a, b]: [usize; 2]| if a == b { a.to_string() } else { format!("{a}–{b}") };
+    let length = |v| with_unit(number(shown_in(Quantity::Length, v, &plot.units)), unit_of(Quantity::Length, &plot.units).as_deref());
+    kit::status_line(ui, &format!("Base spacing {}", length(native.base_spacing())), kit::StatusTone::Dim);
     if let Some((degrees, orders)) = native.parent_ranges() {
-        let range = |[a, b]: [usize; 2]| if a == b { a.to_string() } else { format!("{a}–{b}") };
         kit::status_line(ui, &format!("Spline degree {} · Gauss order {}", range(degrees), range(orders)), kit::StatusTone::Dim);
     }
     if let Some(t) = native.exterior_travel() {
-        let length = |v| with_unit(number(shown_in(Quantity::Length, v, &plot.units)), unit_of(Quantity::Length, &plot.units).as_deref());
         let title = if t.complete { "Max |u| on exterior" } else { "Largest |u| found" };
         kit::status_line(ui, &format!("{title} {}", length(t.value)), kit::StatusTone::Dim);
         if !t.complete {
@@ -1728,7 +1729,8 @@ fn iga_face_map(ui: &mut egui::Ui, plot: &Plot) {
     for b in links {
         let role = if b.support.is_some() { "Support" } else { "Load" };
         kit::text(ui, &b.name, kit::Text::Cell).backing_on_hover_text(&b.name);
-        kit::status_line(ui, &format!("{role} · {} spans · {} controls", b.spans, b.controls), kit::StatusTone::Dim);
+        kit::status_line(ui, &format!("{role} · face degree {}", range(b.trace_degrees)), kit::StatusTone::Dim);
+        kit::status_line(ui, &format!("{} spans · {} controls", b.spans, b.controls), kit::StatusTone::Dim);
     }
     kit::status_line(ui, "Controls can be shared across faces.", kit::StatusTone::Dim);
 }
