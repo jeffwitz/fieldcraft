@@ -44,14 +44,12 @@ pub(super) fn geometry(problem: &Problem, volume: f64, boundary: &[Point]) -> Re
     if bounds(&samples).into_iter().zip(b).any(|(a, h)| norm(sub(a, h)) > reach) {
         return Err(refused("host and IGA bounds disagree"));
     }
+    // Query the same closed boxes as the exhaustive scan. The index
+    // only prunes boxes, every witness still needs its metric test.
+    let index = surface.facet_search();
     for p in samples {
-        let on_surface = surface.triangles().iter().any(|t| {
-            let [a, b, c] = t.map(|i| points[i as usize]);
-            if (0..3).any(|i| p[i] + reach < a[i].min(b[i]).min(c[i]) || p[i] - reach > a[i].max(b[i]).max(c[i])) {
-                return false;
-            }
-            norm(sub(p, closest_on_triangle(p, a, b, c))) <= reach
-        });
+        let on_surface =
+            index.any_in_box(p.map(|x| x - reach), p.map(|x| x + reach), |_, [a, b, c]| norm(sub(p, closest_on_triangle(p, a, b, c))) <= reach);
         if !on_surface {
             return Err(refused("native boundary outside the host tessellation tolerance"));
         }
@@ -77,14 +75,23 @@ pub(super) fn horizontal(part: &Part, face: u32) -> bool {
 }
 
 pub(super) fn check_wall(part: &Part, face: u32, native: bool) -> Result<()> {
-    let plane = part.plane_normal(face).is_some_and(|n| n[2].abs() < 1e-9);
-    let cylinder = part
-        .curved(|tag| tag == face)
-        .iter()
-        .any(|(_, shape)| matches!(shape,fieldcraft_fcm::Curved::Cylinder{axis,..} if (axis[0].abs()<1e-9 && axis[1].abs()<1e-9) || (native && axis.iter().filter(|x|x.abs()<1e-9).count()==2)));
+    let plane = part.plane_normal(face).is_some_and(|n| native || n[2].abs() < 1e-9);
+    // Analytic eligibility is only a preflight. The parent route
+    // verifies ownership, oriented witnesses, area and moments on the
+    // complete selected face before any degree of freedom is fixed.
+    let supported = part.curved(|tag| tag == face).iter().any(|(_, shape)| {
+        use fieldcraft_fcm::Curved;
+        match shape {
+            Curved::Cylinder { axis, .. } => native || (axis[0].abs() < 1e-9 && axis[1].abs() < 1e-9),
+            Curved::Sphere { .. } | Curved::Cone { .. } | Curved::Torus { .. } => native,
+            _ => false,
+        }
+    });
     let name = part.face_name(face);
-    if !plane && !cylinder {
-        return Err(refused(format!("{name}: expected a horizontal or vertical plane or an axial cylinder")));
+    if !plane && !supported {
+        let expected =
+            if native { "plane, cylinder, cone, sphere or torus in the native design" } else { "horizontal or vertical plane or an axial cylinder" };
+        return Err(refused(format!("{name}: expected a {expected}")));
     }
     Ok(())
 }
@@ -188,7 +195,13 @@ pub(super) fn compare_facets(
         && norm(sub(vector, normal)) <= SAME_AREA * area
         && norm(sub(first.map(|x| x / area), host.map(|x| x / facets))) <= 4. * problem.tolerance)
     {
-        return Err(refused(format!("face {}: inconsistent area, normal or first moment", part.face_name(face))));
+        return Err(refused(format!(
+            "face {}: inconsistent area, normal or first moment (native {area:.8e} m², facets {facets:.8e} m², vector difference {:.8e} m², centroid difference {:.8e} m, reach {:.8e} m)",
+            part.face_name(face),
+            norm(sub(vector, normal)),
+            norm(sub(first.map(|x| x / area), host.map(|x| x / facets))),
+            4. * problem.tolerance
+        )));
     }
     Ok(())
 }
@@ -264,4 +277,94 @@ pub(super) fn apply(problem: &Problem, groups: &BTreeMap<u32, Group>, bc: &mut C
         }
     }
     Ok((expected, size))
+}
+
+/// Analytic support of a named face. A sliver adjoining a sharp edge
+/// can fit inside the chord envelope of both incident surfaces. The
+/// triangulation gives the side of the material, not the exact normal.
+#[derive(Clone, Copy)]
+pub(super) enum Support {
+    Plane(Point),
+    Round(fieldcraft_fcm::Curved),
+    Unknown,
+}
+
+impl Support {
+    pub(super) fn of(part: &Part, tag: u32) -> Self {
+        if let Some(axis) = part.plane_normal(tag) {
+            Self::Plane(axis)
+        } else {
+            part.curved(|face| face == tag).into_iter().next().map_or(Self::Unknown, |(_, c)| Self::Round(c))
+        }
+    }
+
+    pub(super) fn is_plane(self) -> bool {
+        matches!(self, Self::Plane(_))
+    }
+
+    pub(super) fn matches(self, point: Point, native: Point) -> bool {
+        let dir = match self {
+            Self::Plane(n) => Some(n),
+            Self::Round(surface) => surface.normal_direction(point),
+            Self::Unknown => None,
+        };
+        dir.is_some_and(|axis| {
+            let scale = norm(axis) * norm(native);
+            scale.is_finite() && scale > 0. && norm(cross(axis, native)) <= SAME_AREA * scale
+        })
+    }
+}
+
+#[cfg(test)]
+mod directions {
+    use super::*;
+    use fieldcraft_fcm::Curved;
+
+    #[test]
+    fn cylindrical_wall_and_floor_have_one_edge_but_distinct_normals() {
+        let mut seed = 0x126e7_u64;
+        for i in 0..60 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let d = [0.01, 1., 12., 50., 2.][i % 5];
+            let angle = (seed >> 32) as f64 / u32::MAX as f64 * std::f64::consts::TAU;
+            let (s, c) = angle.sin_cos();
+            let permute = |mut a: Point| {
+                a.rotate_left(i % 3);
+                a
+            };
+            let origin = permute([d, -d, 2. * d]);
+            let axis = permute([0., 0., if i % 2 == 0 { 1. } else { -1. }]);
+            let radial = permute([c, s, 0.]);
+            let edge = std::array::from_fn(|k| origin[k] + d * (radial[k] + axis[k]));
+            let wall = Support::Round(Curved::Cylinder { origin, axis });
+            let floor = Support::Plane(axis);
+            for sign in [1., -1.] {
+                let v = radial.map(|x| sign * d * x);
+                assert!(wall.matches(edge, v));
+                assert!(!wall.matches(edge, axis));
+                assert!(floor.matches(edge, axis));
+                assert!(!floor.matches(edge, v));
+            }
+            assert!(!wall.matches(origin, radial));
+            assert!(!wall.matches(edge, [0.; 3]));
+            assert!(!Support::Unknown.matches(edge, axis));
+        }
+    }
+
+    #[test]
+    fn curved_normals_follow_the_analytic_surface_and_reject_undefined_points() {
+        let centre = [0.; 3];
+        let axis = [0., 0., 1.];
+        let sphere = Support::Round(Curved::Sphere { centre });
+        let cone = Support::Round(Curved::Cone { axis, apex: centre, half_angle: std::f64::consts::FRAC_PI_4 });
+        let torus = Support::Round(Curved::Torus { centre, axis, major: 2. });
+        assert!(cone.matches([1., 0., 1.], [1., 0., -1.]));
+        assert!(!cone.matches([1., 0., 1.], [1., 0., 1.]));
+        assert!(sphere.matches([1., 0., 1.], [1., 0., 1.]));
+        assert!(torus.matches([2., 0., 1.], axis));
+        assert!(!torus.matches([2., 0., 1.], [1., 0., 0.]));
+        assert!(!sphere.matches(centre, axis));
+        assert!(!cone.matches(centre, axis));
+        assert!(!torus.matches([2., 0., 0.], axis));
+    }
 }

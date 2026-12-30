@@ -198,3 +198,58 @@ pub(crate) fn self_intersections(surface: &Surface) -> Result<Defects> {
     });
     Ok(defects)
 }
+
+/// Index of the closed facet boxes of one validated surface. The source
+/// indices and the corner order refer to that surface, including its face
+/// tags. The boxes only filter candidates, never establish membership.
+pub struct FacetSearch<'a> {
+    surface: &'a super::BoundarySurface,
+    tree: Bvh,
+}
+
+impl super::BoundarySurface {
+    /// Build once for repeated point or neighbourhood queries.
+    pub fn facet_search(&self) -> FacetSearch<'_> {
+        let boxes: Vec<_> = (0..self.triangles().len()).map(|i| facet(self, i).map_or(Box3::EMPTY, facet_box)).collect();
+        FacetSearch { surface: self, tree: build(&boxes) }
+    }
+}
+
+fn facet(surface: &super::BoundarySurface, i: usize) -> Option<[[f64; 3]; 3]> {
+    let [a, b, c] = surface.triangles().get(i)?.map(|v| surface.points().get(v as usize).copied());
+    Some([a?, b?, c?])
+}
+
+fn facet_box(vertices: [[f64; 3]; 3]) -> Box3 {
+    let mut bounds = Box3::EMPTY;
+    for x in vertices {
+        bounds.add_point(x);
+    }
+    bounds
+}
+
+impl FacetSearch<'_> {
+    /// Does any facet with a box touching the closed query box pass `accept`?
+    /// The order is unspecified. A disordered or NaN box matches nothing.
+    pub fn any_in_box(&self, lo: [f64; 3], hi: [f64; 3], mut accept: impl FnMut(usize, [[f64; 3]; 3]) -> bool) -> bool {
+        (0..3).all(|k| lo[k] <= hi[k]) && self.visit(0, &Box3 { lo, hi }, &mut accept)
+    }
+
+    // Only build() constructs the tree. Each descent halves the u32
+    // index interval, so even the largest tree has at most 32 levels.
+    fn visit(&self, id: usize, query: &Box3, accept: &mut impl FnMut(usize, [[f64; 3]; 3]) -> bool) -> bool {
+        let Some(node) = self.tree.nodes.get(id) else { return false };
+        if !node.bounds.touches(query) {
+            return false;
+        }
+        if let Some(left) = node.children {
+            return self.visit(left, query, accept) || self.visit(left + 1, query, accept);
+        }
+        self.tree.order.get(node.start..node.end).is_some_and(|indices| {
+            indices.iter().any(|&i| {
+                let t = i as usize;
+                facet(self.surface, t).is_some_and(|vertices| facet_box(vertices).touches(query) && accept(t, vertices))
+            })
+        })
+    }
+}

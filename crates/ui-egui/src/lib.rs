@@ -1827,15 +1827,20 @@ impl ModelApp {
     fn read_probe(&mut self, reply: &Value, node: u32, step: String, pick: fieldcraft_engine::results::Pick) -> Probe {
         let plot = self.plot();
         let rows = probe_rows(reply, plot.as_deref(), self.session.units(), node, pick.mode);
-        let lines: Vec<String> = std::iter::once(format!("Node {node}")).chain(rows.iter().map(|(what, value)| format!("{what} {value}"))).collect();
+        let lines: Vec<String> =
+            std::iter::once(results::probe_name(plot.as_deref(), node)).chain(rows.iter().map(|(what, value)| format!("{what} {value}"))).collect();
         Probe { node, step, mode: pick.mode, frame: pick.frame, rows, lines }
     }
 
     pub fn set_status(&mut self, text: impl Into<String>, error: bool) {
-        let text = text.into();
+        let mut text = text.into();
         if error {
             log::warn!("{text}");
             self.last_error = Some(text.clone());
+            // Keep the full diagnostic above, including each reason for a refusal.
+            if text.contains('\n') {
+                text = text.lines().collect::<Vec<_>>().join(" · ");
+            }
         }
         self.status = Some(Status { text, error, warning: false, feed: None, at: self.now });
     }
@@ -4865,6 +4870,15 @@ fn probe_rows(reply: &Value, plot: Option<&results::Plot>, units: &DisplaySystem
         Field::Displacement.shown(&p.result, si, units)
     });
     let mut rows = Vec::new();
+    let reference = plot.and_then(|plot| plot.iga_position(node));
+    if let Some(p) = reference {
+        let xyz = fieldcraft_engine::results::shown_all(Quantity::Length, [p.x, p.y, p.z], units);
+        rows.push((titled("Reference", unit(Quantity::Length).as_deref()), results::components(&xyz, 0.)));
+        if vector("displacement").is_none() {
+            rows.push(("Result".into(), "Unavailable at this point".into()));
+            return rows;
+        }
+    }
     // Commands return solved data, independently of display interpolation. Keep that
     // distinction beside the numbers, including when an earlier nonlinear shape is drawn.
     use fieldcraft_engine::results::Kind;
@@ -4886,6 +4900,12 @@ fn probe_rows(reply: &Value, plot: Option<&results::Plot>, units: &DisplaySystem
     }
     let stress = at.get("stress").and_then(|v| serde_json::from_value::<[f64; 6]>(v.clone()).ok());
     let mises = at.get("von_mises").and_then(Value::as_f64);
+    // A trace can provide a displacement without a unique stress. The
+    // colour of a nearby triangle cannot supply the missing tensor.
+    if reference.is_some() && stress.is_none() {
+        rows.push(("Stress".into(), "Undefined at this point".into()));
+        return rows;
+    }
     let stress_unit = unit(Quantity::Pressure);
     if let Some(m) = mises {
         rows.push(("Mises".into(), results::with_unit(results::number(m), stress_unit.as_deref())));

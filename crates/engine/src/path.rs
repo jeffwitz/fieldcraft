@@ -493,6 +493,35 @@ pub fn stations(points: &[[f64; 3]], samples: usize) -> Result<(Vec<f64>, Vec<[f
     if !(2..=MAX_POINTS).contains(&points.len()) || !(2..=MAX_SAMPLES).contains(&samples) || points.iter().flatten().any(|v| !v.is_finite()) {
         return Err(error(format!("use 2 to {MAX_POINTS} finite polyline points and 2 to {MAX_SAMPLES} samples")));
     }
+    // At a shared face, the two stresses can differ even when u is
+    // continuous. Accumulating arc lengths in opposite orders can move
+    // a nominal station by an ulp, enough to exchange the two sides.
+    // Use one traversal for both queries, including closed paths.
+    let mut walk: Vec<_> = points.iter().map(|p| p.map(|x| if x == 0. { 0. } else { x })).collect();
+    walk.dedup();
+    let order = walk.iter().partial_cmp(walk.iter().rev()).ok_or_else(|| error("non-finite path"))?;
+    if order.is_gt() {
+        walk.reverse();
+    }
+    let (distance, mut xyz) = directed_stations(&walk, samples)?;
+    if order.is_gt() {
+        xyz.reverse();
+    } else if order.is_eq() {
+        // A retraced polyline is its own reverse.
+        let (first, last) = xyz.split_at_mut(samples / 2);
+        for (u, v) in first.iter().zip(last.iter_mut().rev()) {
+            *v = *u;
+        }
+    }
+    // Preserve the supplied endpoints, including the sign of zero.
+    if let ([a, .., b], [x, .., y]) = (points, xyz.as_mut_slice()) {
+        *x = *a;
+        *y = *b;
+    }
+    Ok((distance, xyz))
+}
+
+fn directed_stations(points: &[[f64; 3]], samples: usize) -> Result<(Vec<f64>, Vec<[f64; 3]>)> {
     let mut length = Vec::with_capacity(points.len());
     length.push(0.0);
     let mut total = 0.0;
@@ -523,7 +552,7 @@ pub fn stations(points: &[[f64; 3]], samples: usize) -> Result<(Vec<f64>, Vec<[f
         } else if i + 1 == samples {
             *points.last().ok_or_else(|| error("empty path"))?
         } else {
-            [0, 1, 2].map(|k| a[k] * (1.0 - t) + b[k] * t)
+            [0, 1, 2].map(|k| if a[k] == b[k] { a[k] } else { a[k] * (1.0 - t) + b[k] * t })
         };
         if point.iter().any(|v| !v.is_finite()) {
             return Err(error("path station coordinates overflow"));
@@ -537,6 +566,46 @@ pub fn stations(points: &[[f64; 3]], samples: usize) -> Result<(Vec<f64>, Vec<[f
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reversed_paths_share_the_exact_physical_stations() {
+        fn check(points: &[[f64; 3]], n: usize) {
+            let reverse: Vec<_> = points.iter().rev().copied().collect();
+            let (d, x) = stations(points, n).unwrap();
+            let (s, y) = stations(&reverse, n).unwrap();
+            assert_eq!(d, s);
+            assert!(d.windows(2).all(|p| p[0] < p[1]));
+            assert_eq!(x.len(), n);
+            assert_eq!((x.first(), x.last()), (points.first(), points.last()));
+            for (p, q) in x.into_iter().zip(y.into_iter().rev()) {
+                assert_eq!(p.map(f64::to_bits), q.map(f64::to_bits), "{p:?} {q:?}");
+            }
+        }
+        let mut seed = 0x07ab_5e98_u64;
+        for i in 0..64 {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            let n = 5 + (seed >> 48) as usize % 113;
+            let scale = 2.0_f64.powi((seed >> 58) as i32 - 32);
+            let base = [1., -3., 7.].map(|x| x * (seed >> 48) as f64);
+            let shift = |mut p: [f64; 3]| {
+                p.rotate_left(i % 3);
+                [0, 1, 2].map(|k| scale * (base[k] + p[k]))
+            };
+            let [a, b, c, d] = [[0., 0., 0.], [1., 0., 0.], [1., 2., 0.], [1., 2., 3.]].map(shift);
+            check(&[a, d], n);
+            check(&[a, a, b, c, c, d], n);
+            check(&[a, b, c, d, a], n);
+            check(&[a, b, b, c, b, a], n);
+        }
+        let segment = [[-0.001, 0.020, 0.015], [0.061, 0.020, 0.015]];
+        check(&segment, 63);
+        check(&[[-1., -0., 0.], [0., 0., -0.], [-0., -0., 0.], [1., 0., -0.]], 11);
+        let (_, readings) = stations(&segment, 63).unwrap();
+        for (i, [x, y, z]) in readings.into_iter().enumerate() {
+            assert_eq!([y, z], segment[0][1..]);
+            assert!((x - (i as f64 - 1.) / 1000.).abs() <= f64::EPSILON);
+        }
+    }
 
     #[test]
     fn polyline_stations_follow_arc_length_and_preserve_endpoints() {

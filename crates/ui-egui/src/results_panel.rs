@@ -78,7 +78,13 @@ pub fn show(app: &mut ModelApp, ui: &mut egui::Ui, rect: Rect, t: &Tokens) {
     }
     let mut focus = None;
     for (i, (line, node)) in extremes.into_iter().enumerate() {
-        let tip = if plot.is_fluid() { "Centre this field extreme".into() } else { format!("Show and probe node {node}") };
+        let tip = if plot.is_fluid() {
+            "Centre this field extreme".into()
+        } else if plot.iga_position(node).is_some() {
+            "Show and probe this surface sample".into()
+        } else {
+            format!("Show and probe node {node}")
+        };
         let r = ui.interact(line, ui.scope_id().with(("fc_legend_extreme", i)), egui::Sense::click()).backing_on_hover_text(tip);
         if r.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -196,7 +202,7 @@ fn extreme_lines(plot: &Plot) -> Option<[(String, u32); 2]> {
     let l = plot.contour.as_ref()?;
     let unit = l.field.unit(&plot.result, &plot.units);
     let scale = l.max.1.abs().max(l.min.1.abs());
-    let at = |node: u32| match plot.extreme_position(node).filter(|_| plot.is_fluid()) {
+    let at = |node: u32| match plot.iga_position(node).or_else(|| plot.extreme_position(node).filter(|_| plot.is_fluid())) {
         Some(p) => {
             let at = fieldcraft_engine::results::shown_all(Quantity::Length, [p.x, p.y, p.z], &plot.units);
             format!("at {}", with_unit(components(&at, 0.0), unit_of(Quantity::Length, &plot.units).as_deref()))
@@ -227,9 +233,11 @@ fn legend_layout(plot: &Plot, painter: &egui::Painter, view: Rect, rect: Rect, a
     let mut step = format!("Step {}", plot.view.step);
     if let Some(surface) = plot.result.grid() {
         step.push_str(if surface.iga { " · IGA" } else { " · Grid" });
-        if surface.iga {
-            lines.push(("Sharp inner edges".into(), t.warm));
-            lines.push(("Stress peaks unqualified".into(), t.warm));
+        if surface.iga && plot.view.contour.is_some_and(Field::is_stress) {
+            lines.push(("Sampled surface stress".into(), t.warm));
+            lines.push(("Check peaks near edges and supports".into(), t.warm));
+        } else if surface.iga {
+            lines.push(("Sampled surface values".into(), t.text_dim));
         }
     }
     if let Some((mode, value)) = plot.mode() {
@@ -505,7 +513,7 @@ fn probe(
     if legend.is_some_and(|l| l.contains(at)) {
         return None;
     }
-    let card = ProbeCard::lay_out(painter, p, t);
+    let card = ProbeCard::lay_out(painter, p, plot, t);
     // Bounds that end at the marker put the card on its left (label_box).
     let left = Rect::from_min_max(rect.min, pos2(at.x.clamp(rect.left(), rect.right()), rect.bottom()));
     let frame = clear_label(at, card.size, rect, legend, placed).or_else(|| clear_label(at, card.size, left, legend, placed));
@@ -536,10 +544,10 @@ struct ProbeCard {
 }
 
 impl ProbeCard {
-    fn lay_out(painter: &egui::Painter, p: &crate::Probe, t: &Tokens) -> Self {
+    fn lay_out(painter: &egui::Painter, p: &crate::Probe, plot: &Plot, t: &Tokens) -> Self {
         let k = solidcraft_theme::Tokens::get();
         let body = FontId::proportional(k.font_body);
-        let title = painter.layout_no_wrap(format!("Node {}", p.node), FontId::proportional(k.font_heading), t.overlay_text);
+        let title = painter.layout_no_wrap(crate::results::probe_name(Some(plot), p.node), FontId::proportional(k.font_heading), t.overlay_text);
         let rows: Vec<_> = p
             .rows
             .iter()
@@ -1070,14 +1078,17 @@ fn flow_rows(plot: &Plot, ui: &mut egui::Ui, run: &mut Vec<(&'static str, Value)
 /// its Export CSV… is clicked.
 fn probed(app: &ModelApp, plot: &Plot, ui: &mut egui::Ui) -> Option<Value> {
     let Some(p) = app.probe.as_ref().filter(|p| p.shows_on(plot)) else {
-        kit::status_line(ui, "Click the model to probe a node", kit::StatusTone::Dim);
+        let hint =
+            if plot.result.grid().is_some_and(|s| s.iga) { "Click the model to probe a surface sample" } else { "Click the model to probe a node" };
+        kit::status_line(ui, hint, kit::StatusTone::Dim);
         return None;
     };
-    kit::text(ui, &format!("Node {}", p.node), kit::Text::Heading("fc_results_probe"));
+    kit::text(ui, &crate::results::probe_name(Some(plot), p.node), kit::Text::Heading("fc_results_probe"));
     for (what, value) in &p.rows {
         kit::row(ui, what, |ui| kit::copy_cell(ui, value, &format!("{what}: {value}"), false, "Copy the value"));
     }
-    kit::button(ui, "Export CSV…", kit::Button::Normal).backing_on_hover_text("Write the node's results to a CSV file").clicked().then(|| {
+    let tip = if plot.iga_position(p.node).is_some() { "Write the surface sample to a CSV file" } else { "Write the node's results to a CSV file" };
+    kit::button(ui, "Export CSV…", kit::Button::Normal).backing_on_hover_text(tip).clicked().then(|| {
         let mut params = json!({"what": "probe", "step": p.step, "nodes": [p.node]});
         if plot.result.kind().modes().is_some() {
             params["mode"] = json!(p.mode);
@@ -1698,26 +1709,39 @@ fn iga_face_map(ui: &mut egui::Ui, plot: &Plot) {
     if plot.stale {
         return;
     }
-    let Some(links) = plot.result.grid().and_then(|g| g.native.as_ref()).and_then(|n| n.face_bindings()) else {
+    let Some(native) = plot.result.grid().and_then(|g| g.native.as_ref()) else {
+        return;
+    };
+    let Some(links) = native.face_bindings() else {
         return;
     };
     kit::divider(ui, "fc_iga_face_map");
     kit::text(ui, "IGA face map", kit::Text::Heading("fc_iga_face_map_title"));
-    let rows: Vec<_> = links
-        .iter()
-        .take(16)
-        .map(|b| {
-            vec![
-                b.name.clone(),
-                if b.support.is_some() { "Fixed".to_owned() } else { "Load".to_owned() },
-                b.spans.to_string(),
-                b.controls.to_string(),
-            ]
-        })
-        .collect();
-    crate::reply::text_table(ui, "fc_iga_face_counts", &["Face", "Use", "Spans", "Controls"], &rows);
-    if links.len() > rows.len() {
-        kit::status_line(ui, &format!("Showing {} of {}. Use results.iga.faces for all faces.", rows.len(), links.len()), kit::StatusTone::Dim);
+    let range = |[a, b]: [usize; 2]| if a == b { a.to_string() } else { format!("{a}–{b}") };
+    let length = |v| with_unit(number(shown_in(Quantity::Length, v, &plot.units)), unit_of(Quantity::Length, &plot.units).as_deref());
+    kit::status_line(ui, &format!("Base spacing {}", length(native.base_spacing())), kit::StatusTone::Dim);
+    if let Some((degrees, orders)) = native.parent_ranges() {
+        kit::status_line(ui, &format!("Spline degree {} · Gauss order {}", range(degrees), range(orders)), kit::StatusTone::Dim);
+    }
+    if let Some(t) = native.exterior_travel() {
+        let title = if t.complete { "Max |u| on exterior" } else { "Largest |u| found" };
+        kit::status_line(ui, &format!("{title} {}", length(t.value)), kit::StatusTone::Dim);
+        if !t.complete {
+            kit::status_line(ui, &format!("Search gap {:.2e}", t.relative_gap), kit::StatusTone::Dim);
+        }
+        let coords = fieldcraft_engine::results::shown_all(Quantity::Length, t.at, &plot.units);
+        let unit = unit_of(Quantity::Length, &plot.units);
+        let witness = format!("At {}", with_unit(components(&coords, 0.), unit.as_deref()));
+        kit::text(ui, &witness, kit::Text::Cell).backing_on_hover_text(&witness);
+        kit::status_line(ui, "Colour limits use display samples.", kit::StatusTone::Dim);
+    }
+    // A long generated face name must not hide the role or the trace
+    // counts in a narrow side panel. Preserve the full selection on hover.
+    for b in links {
+        let role = if b.support.is_some() { "Support" } else { "Load" };
+        kit::text(ui, &b.name, kit::Text::Cell).backing_on_hover_text(&b.name);
+        kit::status_line(ui, &format!("{role} · face degree {}", range(b.trace_degrees)), kit::StatusTone::Dim);
+        kit::status_line(ui, &format!("{} spans · {} controls", b.spans, b.controls), kit::StatusTone::Dim);
     }
     kit::status_line(ui, "Controls can be shared across faces.", kit::StatusTone::Dim);
 }
@@ -1784,6 +1808,47 @@ fn reactions_table(ui: &mut egui::Ui, r: &Value, plot: &Plot) {
 mod tests {
     use super::*;
     use crate::results;
+
+    #[test]
+    fn iga_samples_use_reference_coordinates_even_on_the_deformed_plot() {
+        let mut app = ModelApp::new(results::tests::hanging_block());
+        app.run("solve.static.iga", json!({"step":"Hang","spacing":10.})).unwrap();
+        app.run("results.contour", json!({"field":"displacement_z","step":"Hang"})).unwrap();
+        app.run("results.deformed", json!({"show":false})).unwrap();
+        let initial = app.plot().unwrap();
+        let labels = extreme_lines(&initial).unwrap();
+        assert!(labels.iter().all(|(line, _)| line.contains("mm") && !line.contains("node")), "{labels:?}");
+        let at = labels[1].1;
+        let pos = initial.iga_position(at).unwrap();
+        assert_eq!(pos, initial.node_position(at).unwrap());
+        assert_eq!(results::probe_name(Some(&initial), at), "Surface sample");
+        app.run("results.deformed", json!({"show":true,"scale":"auto"})).unwrap();
+        let deformed = app.plot().unwrap();
+        assert_ne!(pos, deformed.node_position(at).unwrap());
+        assert_eq!(pos, deformed.iga_position(at).unwrap());
+        assert_eq!(extreme_lines(&deformed).unwrap(), labels);
+        app.probe_node(at).unwrap();
+        let p = app.probe.as_ref().unwrap();
+        assert_eq!(p.node, at);
+        assert_eq!(p.lines[0], "Surface sample");
+        assert!(p.rows.iter().any(|(k, _)| k.contains("Reference") && k.contains("mm")));
+        assert!(p.rows.iter().any(|(k, _)| k == "Mises"));
+        let rows = |value: serde_json::Value| crate::probe_rows(&json!({"points":[value]}), Some(&deformed), &deformed.units, at, 1);
+        let singular = rows(json!({"displacement":[0.,0.,1.],"stress":null,"von_mises":null}));
+        assert!(singular.iter().any(|(k, _)| k == "|U|"));
+        assert_eq!(singular.last().unwrap().1, "Undefined at this point");
+        assert!(!singular.iter().any(|(k, _)| k == "Mises"));
+        let missing = rows(json!({"displacement":null,"stress":null,"von_mises":null}));
+        assert_eq!(missing.last().unwrap().1, "Unavailable at this point");
+        assert!(!missing.iter().any(|(k, _)| k == "|U|" || k == "Mises"));
+        let mut fem = ModelApp::new(results::tests::solved_cantilever());
+        fem.run("results.contour", json!({"field":"von_mises","step":"Load"})).unwrap();
+        let plot = fem.plot().unwrap();
+        for (text, label) in extreme_lines(&plot).unwrap() {
+            assert!(text.contains(&format!("at node {label}")));
+            assert_eq!(results::probe_name(Some(&plot), label), format!("Node {label}"));
+        }
+    }
 
     /// "Save to step" names what it stores: the range as a multiple of U/D and in the display unit; an automatic range
     /// stores nothing.

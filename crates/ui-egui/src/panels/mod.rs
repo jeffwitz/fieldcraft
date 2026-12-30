@@ -601,8 +601,16 @@ impl PanelHost {
         if !self.omitted_native.contains(PANEL_INSPECTOR) && inspector_active && !self.is_open(PANEL_INSPECTOR) {
             let _ = self.ensure_open(PANEL_INSPECTOR, true, false);
         }
-        let content_sized =
-            [(PANEL_BROWSER, app.panel_extents.browser), (PANEL_INSPECTOR, app.panel_extents.inspector), (PANEL_STUDY, app.panel_extents.study)];
+        let mut extents = app.panel_extents;
+        if crate::study::shown_tab(app) == crate::study::Tab::Results
+            && let Some(room) = self.shared_study_room(render_domain.height())
+            && let Some(study) = &mut extents.study
+        {
+            // Results already scroll. Keep a long face list or a stress
+            // legend from pushing the Inspector out of the column.
+            study.height = study.height.min(room);
+        }
+        let content_sized = [(PANEL_BROWSER, extents.browser), (PANEL_INSPECTOR, extents.inspector), (PANEL_STUDY, extents.study)];
         for (slot, (id, drawn)) in content_sized.into_iter().enumerate() {
             if let Err(err) = self.fit_shared(slot, id, drawn) {
                 log::warn!("{id} height failed: {err}");
@@ -646,7 +654,6 @@ impl PanelHost {
 
         // The browser's and Study's heights follow what they drew last frame.
         // A browser measured at another model revision is measured again: its rows follow the model.
-        let mut extents = app.panel_extents;
         let revision = app.session.revision();
         extents.browser = extents.browser.filter(|e| e.revision == revision);
         self.shared.borrow_mut().extents = extents;
@@ -1084,6 +1091,33 @@ impl PanelHost {
         self.store.replace_live(&updated, self.runtime.layout().registry(), true)?;
         let _ = self.reconcile_runtime();
         Ok(())
+    }
+
+    /// Share a stacked column in the ratio of the two panel defaults
+    /// when Inspector and Results are both visible. This is
+    /// only a preferred height. A dragged split survives as usual. Tabs,
+    /// collapsed panels and a second or floating column remain independent.
+    fn shared_study_room(&self, height: f32) -> Option<f32> {
+        let layout = self.runtime.layout().layout();
+        let column = |name| {
+            let id = InstanceId::new(name).ok()?;
+            let s = layout.containing(&id).ok()?;
+            if self.omitted_native.contains(name)
+                || s.active != id
+                || s.collapsed
+                || !s.location.zone().side()
+                || !layout.instance(&id).ok()?.requested_open
+            {
+                return None;
+            }
+            s.column.clone()
+        };
+        if column(PANEL_STUDY)? != column(PANEL_INSPECTOR)? {
+            return None;
+        }
+        let share = DEFAULT_STUDY_HEIGHT / (DEFAULT_STUDY_HEIGHT + DEFAULT_INSPECTOR_HEIGHT);
+        let chrome = header_height() + 2. * solidcraft_theme::Tokens::get().space_2;
+        Some((height * share - chrome).max(0.))
     }
 
     /// Size a content-sized card (the Browser, the Inspector's one item, Study) to what it drew (`drawn`) when

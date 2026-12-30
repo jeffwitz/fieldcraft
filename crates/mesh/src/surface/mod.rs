@@ -44,6 +44,7 @@
 //!   shell nesting.
 
 pub(crate) mod bvh;
+pub use bvh::FacetSearch;
 pub mod intersect;
 mod topology;
 pub(crate) mod weld;

@@ -606,6 +606,7 @@ pub const REPLIES: &[(&str, &[(&str, Dim)])] = &[
     (
         "results.iga.faces",
         &[
+            ("/spacing", Dim::Length),
             ("/faces/*/area", Dim::Area),
             ("/trace/controls/*/area", Dim::Area),
             ("/trace/controls/*/vector_area", Dim::Area),
@@ -1047,6 +1048,10 @@ const STATIC_IGA: &[(&str, Dim)] = &[
     ("/spacing", Dim::Length),
     ("/tolerance", Dim::Length),
     ("/max_displacement/value", Dim::Length),
+    ("/max_displacement/upper_estimate", Dim::Length),
+    ("/max_displacement/displacement", Dim::Length),
+    ("/sampled_max_displacement/value", Dim::Length),
+    ("/sampled_max_displacement/at", Dim::Length),
     ("/max_displacement/at", Dim::Length),
     ("/max_von_mises/value", Dim::Stress),
     ("/max_von_mises/at", Dim::Length),

@@ -364,6 +364,9 @@ impl Default for Limits {
 #[derive(Debug, Clone, Default)]
 pub struct Session {
     pub model: Model,
+    /// One IGA verification surface, shared across checks and solve snapshots.
+    /// Keyed to the immutable design and exact chord tolerance. Not journalled.
+    iga_wall: Arc<std::sync::Mutex<Option<cmd::IgaWall>>>,
     /// The open SolidCraft design (`geometry.open`); shared, so a snapshot costs nothing.
     pub design: Option<Arc<Design>>,
     /// Face-tagged boundary surfaces (`geometry.import.mesh`): the input to volume meshing.

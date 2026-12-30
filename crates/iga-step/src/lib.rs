@@ -6,9 +6,10 @@
 
 mod rounded;
 mod transfer;
-pub use transfer::{Binding, Coefficient, TracePage};
+pub use transfer::{Binding, Coefficient, TracePage, TraceWindow};
 mod verify;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use column_elasticity::host::{Cap, Conditions, Exposed, Field, Surface, Volumes};
 use fieldcraft_fcm::{Load, Material, Support};
@@ -18,14 +19,22 @@ use fieldcraft_model::{short, steps::Grading};
 
 const MM: f64 = 1e-3;
 const MPA: f64 = 1e6;
-/// The spacing of the spline knots when none is given, as a part of the body's diagonal.
+/// Initial automatic spacing as a fraction of the body's diagonal.
 pub const RELATIVE_SPACING: f64 = 1.0 / 24.0;
-/// The degree of the displacement splines.
+/// Minimum displacement degree. A native parent can require more.
 pub const DEGREE: usize = 3;
 /// A host face and the caps found on it agree in area within this part of it: the host's is
 /// that of its facets.
 const SAME_AREA: f64 = 5e-3;
 const FORCE_BALANCE: f64 = 1e-8;
+
+/// Keep the default verification tessellation fine enough to measure
+/// cylinder-bounded cuts even on a very coarse analysis grid. For chord
+/// sagitta h, the area deficit of a circle is at most that of its inner
+/// disk of radius R-h. Clipped caps still need the actual moment checks.
+pub fn verification_chord(radius: f64) -> f64 {
+    radius * (SAME_AREA / 2.)
+}
 
 pub struct Problem<'a> {
     pub part: &'a Part,
@@ -47,19 +56,34 @@ pub struct Problem<'a> {
 /// Immutable live solution shared with the host for reference-coordinate probes.
 /// Identity matters for stale plots. No stiffness matrix or factorisation is kept.
 #[derive(Clone)]
-pub struct NativeField(std::sync::Arc<Live>);
+pub struct NativeField(Live);
+
+// Share the selected payload in one allocation of its own size. Live
+// probes clone only the tagged handle and retain its solve identity.
+#[derive(Clone)]
 enum Live {
-    Columns(Field),
-    Parents(rounded::Solution),
+    Columns(Arc<Field>),
+    Parents(Arc<rounded::Solution>),
 }
+type LocalReading = (usize, column_elasticity::host::Read);
 impl Live {
-    fn read(&self, x: [f64; 3], reach: f64) -> Read {
+    fn read(&self, x: [f64; 3], reach: f64) -> Option<LocalReading> {
         let at = x.map(|c| c / MM);
-        let sample = match self {
-            Self::Columns(f) => f.at(at, reach),
-            Self::Parents(f) => f.at(at, reach),
+        let (degree, (u, s)) = match self {
+            Self::Columns(f) => (DEGREE, f.at(at, reach)?),
+            Self::Parents(f) => f.at(at, reach)?,
         };
-        sample.map(|(u, s)| (u.map(|v| v * MM), s.map(|v| v * MPA)))
+        Some((degree, (u.map(|v| v * MM), s.map(|v| v * MPA))))
+    }
+}
+
+/// Display target for each endpoint of an edge. A native chart can
+/// carry different orders in its three directions. Use their maximum
+/// since the surface triangle need not follow a parameter line.
+fn display_read(base: f64, sample: Option<LocalReading>) -> (f64, Read) {
+    match sample {
+        Some((degree, value)) => (base / degree as f64, Some(value)),
+        None => (f64::INFINITY, None),
     }
 }
 impl std::fmt::Debug for NativeField {
@@ -67,7 +91,7 @@ impl std::fmt::Debug for NativeField {
         f.debug_struct("NativeField")
             .field(
                 "unknowns",
-                &match &*self.0 {
+                &match &self.0 {
                     Live::Columns(f) => f.unknowns(),
                     Live::Parents(f) => f.field.free,
                 },
@@ -77,28 +101,95 @@ impl std::fmt::Debug for NativeField {
 }
 impl PartialEq for NativeField {
     fn eq(&self, other: &Self) -> bool {
-        std::sync::Arc::ptr_eq(&self.0, &other.0)
+        match (&self.0, &other.0) {
+            (Live::Columns(a), Live::Columns(b)) => Arc::ptr_eq(a, b),
+            (Live::Parents(a), Live::Parents(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
     }
 }
+/// Largest displacement norm found on the native exterior, in SI.
+/// The upper estimate concerns the discrete spline only. The reported
+/// location is an evaluated point and may be shared by several faces.
+#[derive(Clone, Copy, Debug)]
+pub struct SurfaceTravel {
+    pub value: f64,
+    pub at: [f64; 3],
+    pub displacement: [f64; 3],
+    pub parent: usize,
+    pub region: usize,
+    pub uvw: [f64; 3],
+    pub face: Option<u32>,
+    pub upper_estimate: f64,
+    pub relative_gap: f64,
+    pub complete: bool,
+    pub subdivisions: usize,
+}
+
 impl NativeField {
+    /// Independent of the triangles used for the colour plot.
+    pub fn exterior_travel(&self) -> Option<SurfaceTravel> {
+        match &self.0 {
+            Live::Parents(f) => Some(f.travel),
+            Live::Columns(_) => None,
+        }
+    }
+
     /// Distinguish the volume solver from the reference column discretization.
     pub fn parent_vertices(&self) -> Option<&[(usize, [f64; 3])]> {
-        match &*self.0 {
+        match &self.0 {
             Live::Columns(_) => None,
             Live::Parents(f) => Some(&f.field.singular_vertices),
         }
     }
 
-    /// SI query. Display tessellation tolerance must not bridge a gap in a path.
-    pub fn at(&self, x: [f64; 3]) -> Read {
-        let spacing = match &*self.0 {
+    /// Actual degree range across all directions and Gauss rule range
+    /// across all parents. A native blend need not be cubic.
+    pub fn parent_ranges(&self) -> Option<([usize; 2], [usize; 2])> {
+        fn bounds(values: impl Iterator<Item = usize>) -> [usize; 2] {
+            values.fold([usize::MAX, 0], |[a, b], v| [a.min(v), b.max(v)])
+        }
+        let Live::Parents(f) = &self.0 else {
+            return None;
+        };
+        Some((bounds(f.field.degrees().iter().flatten().copied()), bounds(f.field.quadrature_orders().iter().copied())))
+    }
+
+    fn spacing_mm(&self) -> f64 {
+        match &self.0 {
             Live::Columns(f) => f.spacing(),
             Live::Parents(f) => f.spacing,
+        }
+    }
+
+    /// Base spacing used to construct the field, in metres. Grading and
+    /// geometric breaks can introduce shorter individual intervals.
+    pub fn base_spacing(&self) -> f64 {
+        self.spacing_mm() * MM
+    }
+
+    /// Only at an isolated map zero, retain the displacement without
+    /// reporting a stress from the last nonsingular inverse iterate.
+    pub fn isolated_displacement(&self, x: [f64; 3]) -> Option<[f64; 3]> {
+        let Live::Parents(f) = &self.0 else {
+            return None;
         };
-        self.0.read(x, f64::EPSILON.sqrt() * spacing)
+        let reach = f64::EPSILON.sqrt() * self.spacing_mm();
+        let (id, uvw) = f.geometry.singular_address(x.map(|a| a / MM), reach)?;
+        let (_, u) = f.field.position_and_displacement(id, uvw).ok()?;
+        Some(u.map(|a| a * MM))
+    }
+
+    /// SI query. Display tessellation tolerance must not bridge a gap in a path or a point probe.
+    pub fn at(&self, x: [f64; 3]) -> Read {
+        self.0.read(x, f64::EPSILON.sqrt() * self.spacing_mm()).map(|(_, value)| value)
     }
 }
 pub struct Solved {
+    /// Actual sizing input in metres, including any automatic adjustment.
+    pub spacing: f64,
+    pub construction: &'static str,
+    pub profile_bound_mm: Option<String>,
     pub native: NativeField,
     pub volumes: usize,
     pub unknowns: usize,
@@ -113,6 +204,8 @@ pub struct Solved {
     pub point_faces: Vec<Option<u32>>,
     pub points: Vec<Read>,
     pub max_von_mises: Option<Peak>,
+    /// Maximum among display samples. For parent volumes the step reports
+    /// the result of NativeField::exterior_travel separately.
     pub max_displacement: Option<Peak>,
 }
 
@@ -177,21 +270,27 @@ fn caps(part: &Part, exposed: &[Exposed], face: u32) -> Result<(Vec<Cap>, f64)> 
     Ok((found, sign))
 }
 
-/// Check the extra parent restrictions without building analysis volumes.
-pub fn check_parent_supports(history: &str, resolve: Grading, supports: &[Support]) -> Result<()> {
-    rounded::check_route(history, resolve, supports)
+/// Use the actual geometry route for both the live preview and solve.
+pub fn uses_parents(history: &str, resolve: Grading) -> Result<bool> {
+    rounded::uses_parents(history, resolve)
 }
 
 /// Inspect the active geometry sets before building the spline volumes.
-pub fn check_selections(part: &Part, supports: &[Support], loads: &[Vec<Load>], resolve: Grading) -> Result<()> {
+pub fn check_selections(part: &Part, supports: &[Support], loads: &[Vec<Load>], resolve: Grading, native: bool) -> Result<()> {
+    if native {
+        rounded::check_supports(supports)?;
+    }
     let loaded: BTreeSet<_> = loads.iter().flatten().filter_map(verify::face).collect();
+    if resolve == Grading::NativeLoads && loaded.is_empty() {
+        return Err(refused("Refining loaded face edges requires a pressure, traction or force. Choose Uniform for gravity alone"));
+    }
     let mut upper = false;
     for face in loaded.iter().copied().chain(supports.iter().map(|s| s.face)) {
         owner(part, face)?;
         if verify::horizontal(part, face) {
             upper |= loaded.contains(&face) && level(part, face)?.1 > 0.;
         } else {
-            verify::check_wall(part, face, matches!(resolve, Grading::NativeClamps | Grading::NativeUniform))?;
+            verify::check_wall(part, face, native)?;
         }
         if loaded.contains(&face) && supports.iter().any(|b| b.face == face && b.fixed == [true; 3]) {
             return Err(refused(format!("load on fully prescribed face {}", part.face_name(face))));
@@ -205,8 +304,18 @@ pub fn check_selections(part: &Part, supports: &[Support], loads: &[Vec<Load>], 
 
 /// Solves one body.
 pub fn solve(problem: &Problem) -> Result<Solved> {
+    solve_sized(problem, false)
+}
+
+/// Start at the default spacing and let native volumes size the field
+/// within the sparse assembly budget. Explicit spacing never enters here.
+pub fn solve_automatic(problem: &Problem) -> Result<Solved> {
+    solve_sized(problem, true)
+}
+
+fn solve_sized(problem: &Problem, automatic: bool) -> Result<Solved> {
     let Problem { part, material, .. } = *problem;
-    if let Some(result) = rounded::try_solve(problem)? {
+    if let Some(result) = rounded::try_solve(problem, automatic)? {
         return Ok(result);
     }
     let volumes = Volumes::build(problem.history).map_err(|e| {
@@ -290,7 +399,7 @@ pub fn solve(problem: &Problem) -> Result<Solved> {
         applied,
         reaction_total,
         reactions,
-        Live::Columns(field),
+        Live::Columns(Arc::new(field)),
     )
 }
 
@@ -307,17 +416,18 @@ fn finish(
     reactions: BTreeMap<u32, [f64; 3]>,
     live: Live,
 ) -> Result<Solved> {
-    let native = NativeField(std::sync::Arc::new(live));
+    let native = NativeField(live);
     let reach = (4.0 * problem.tolerance / MM).max(1e-6);
-    let read = |x| native.0.read(x, reach);
-    let spacing = problem.spacing / DEGREE as f64;
+    // The guard for extra stress-driven splits keeps its existing
+    // physical scale, independently of the order-driven target.
+    let contrast_floor = problem.spacing / DEGREE as f64 / 128.;
     let surface = problem.part.surface();
     // A very fine restraint knot at a single corner otherwise colours an
     // entire coarse triangle. Add actual field evaluations when a surface
     // edge traverses a large stress contrast. Never average the peak.
     let scale = (2. * problem.material.young * energy / volume).sqrt();
     let contrast = |a: &Read, b: &Read, h: f64| {
-        if h <= spacing / 128. {
+        if h <= contrast_floor {
             return false;
         }
         let (Some((_, sa)), Some((_, sb))) = (a, b) else { return false };
@@ -328,15 +438,15 @@ fn finish(
         surface.points(),
         surface.triangles(),
         surface.tri_face(),
-        |x, _| match read(x) {
-            Some(v) => (spacing, Some(v)),
-            None => (f64::INFINITY, None),
-        },
+        |x, _| display_read(problem.spacing, native.0.read(x, reach)),
         contrast,
     )?;
     let point_faces = sampled.point_faces();
     let (max_von_mises, max_displacement) = peaks(&sampled, &point_faces);
     Ok(Solved {
+        spacing: problem.spacing,
+        construction: "columns",
+        profile_bound_mm: None,
         volumes,
         unknowns,
         spans,
@@ -345,7 +455,7 @@ fn finish(
         applied_total: applied,
         reaction_total,
         reactions: reactions.into_iter().collect(),
-        points: problem.at.iter().map(|x| read(*x)).collect(),
+        points: problem.at.iter().map(|x| native.at(*x)).collect(),
         sampled,
         point_faces,
         max_von_mises,
@@ -373,3 +483,42 @@ fn peaks(sampled: &Sampled<Read>, faces: &[Option<u32>]) -> (Option<Peak>, Optio
     (stress, travel)
 }
 pub mod hex;
+
+#[cfg(test)]
+mod display_tests {
+    use super::{DEGREE, display_read, sampled};
+
+    #[test]
+    fn surface_spacing_follows_only_the_local_displacement_order() {
+        let missing = display_read(1., None);
+        assert!(missing.0.is_infinite() && missing.1.is_none());
+        for case in 0..50 {
+            let degree = 4 + case % 5;
+            let unit = 2f64.powi(case as i32 / 5 - 4);
+            let base = 5. * unit;
+            let points = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [3., 0., 0.], [4., 0., 0.], [3., 1., 0.]].map(|mut p| {
+                p.rotate_right(case % 3);
+                p.map(|x| (x - 1.) * unit)
+            });
+            let tri = [[0, 1, 2], [3, 4, 5]];
+            let out = sampled::refine(&points, &tri, &[0, 1], |p, face| {
+                let order = if face == Some(0) { DEGREE } else { degree };
+                display_read(base, Some((order, (p, [0.; 6]))))
+            })
+            .unwrap();
+            assert!(out.stopped.is_none());
+            assert_eq!(out.tri_face.iter().filter(|&&id| id == 0).count(), 1);
+            assert!(out.tri_face.iter().filter(|&&id| id == 1).count() > 1);
+            for (t, id) in out.triangles.iter().zip(&out.tri_face) {
+                let target = base / if *id == 0 { 3. } else { degree as f64 };
+                for (i, j) in sampled::sides(*t) {
+                    let p = out.points[i as usize];
+                    let q = out.points[j as usize];
+                    let square = p.into_iter().zip(q).map(|(a, b)| (a - b).powi(2)).sum::<f64>();
+                    assert!(square <= target * target);
+                    assert_eq!(out.values[i as usize], Some((p, [0.; 6])));
+                }
+            }
+        }
+    }
+}

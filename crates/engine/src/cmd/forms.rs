@@ -2071,6 +2071,7 @@ const STEP_BCS: Field =
     references("boundary_conditions", "Boundary conditions", C::BoundaryCondition).help("The boundary conditions active in the step.");
 const STEP_LOADS: Field = references("loads", "Loads", C::Load).help("The loads active in the step.");
 
+const IGA_SPACING_HELP: &str = "Target knot spacing. Smaller values add spans. Blank starts at 1/24 of the body diagonal. Only automatic sizing may increase that target to fit the native matrix budget.";
 const IGA_GRADING: &[(&str, &str)] = &[
     ("uniform", "Uniform"),
     ("steps", "At loaded steps"),
@@ -2079,6 +2080,8 @@ const IGA_GRADING: &[(&str, &str)] = &[
     ("edges", "Clamps and re-entrant edges"),
     ("native_uniform", "Native volumes · uniform"),
     ("native_clamps", "Native volumes · clamp edges"),
+    ("native_edges", "Native volumes · clamp edges and shoulders"),
+    ("native_loads", "Native volumes · loaded face edges"),
 ];
 
 const STEP_METHOD: Field = variants(
@@ -2098,10 +2101,10 @@ const STEP_METHOD: Field = variants(
             "iga",
             "IGA · spline volumes",
             &[
-                above_zero("spacing", "Knot spacing", D::Length).hint("automatic").help("Spacing inside each volume."),
+                above_zero("spacing", "Knot spacing", D::Length).hint("automatic").help(IGA_SPACING_HELP),
                 choice("resolve", "Grading", IGA_GRADING)
                     .def("\"uniform\"")
-                    .help("Add knots at loaded shoulders, fully fixed boundaries or inside corners."),
+                    .help("Add knots near supports or inside corners. Use loaded face edges for local pressure, traction or force."),
             ],
         ),
     ],
@@ -4168,7 +4171,8 @@ pub const NATIVE_HEX: &[Field] = &[
         "Grading",
         &[("uniform", "Uniform"), ("clamps", "Clamp edges"), ("reentrant", "Re-entrant edges"), ("edges", "Clamps and re-entrant edges")],
     )
-    .def(r#""uniform""#),
+    .def(r#""uniform""#)
+    .help("Keep the target size or refine near the edges of fixed faces, re-entrant edges, or both. Levels control the refinement."),
     reference("step", "Static step", C::Step)
         .help("For clamp grading, use the fixed geometry faces on this step. Select a step when there are several."),
     int("levels", "Edge levels", 1, 3)
@@ -4176,21 +4180,21 @@ pub const NATIVE_HEX: &[Field] = &[
         .help("Each level quarters the nearest interval. Conformity propagates divisions across neighbours. Uniform ignores this value."),
 ];
 pub const MESH_IGA: &[Field] = &[
-    reference("step", "Static step", C::Step).help("Use cubic IGA on this step. Solve builds the spans on the original geometry.").req(),
-    above_zero("spacing", "Knot spacing", D::Length)
-        .help("Target size of a cubic spline span. Smaller values add spans. Blank uses 1/24 of the body diagonal. FEM seeds are independent.")
-        .hint("automatic"),
+    reference("step", "Static step", C::Step)
+        .help("Use at least cubic IGA. Higher degrees remain local to the volumes that need them. Solve builds the spans on the original geometry.")
+        .req(),
+    above_zero("spacing", "Knot spacing", D::Length).help(IGA_SPACING_HELP).hint("automatic"),
     choice("resolve", "Grading", IGA_GRADING)
-        .help("Use clamp edges on fully fixed faces, re-entrant edges at inside corners, or both. Loaded steps require horizontal pressure.")
+        .help("Choose ‘Loaded face edges’ for two refinements near a surface load. ‘At loaded steps’ requires upper faces at one height.")
         .def(r#""uniform""#),
 ];
 pub const SOLVE_STATIC_IGA: &[Field] = &[
     STEP,
     reference("body", "Body", C::Body).help("The body to solve; the only one when empty."),
-    above_zero("spacing", "Knot spacing", D::Length)
-        .help("The spacing of the spline knots inside each volume. Smaller spacings resolve more and cost more.")
-        .hint("automatic"),
-    choice("resolve", "Grading", IGA_GRADING).help("Grade near fixed faces or inside corners. Loaded steps require an upper cap.").def("\"uniform\""),
+    above_zero("spacing", "Knot spacing", D::Length).help(IGA_SPACING_HELP).hint("automatic"),
+    choice("resolve", "Grading", IGA_GRADING)
+        .help("Choose ‘Loaded face edges’ for surface loads. ‘At loaded steps’ requires upper caps at one height.")
+        .def("\"uniform\""),
     above_zero("tolerance", "Chordal tolerance", D::Length)
         .help("How far the triangles the result is drawn on may lie from the body's curved faces.")
         .hint("automatic"),

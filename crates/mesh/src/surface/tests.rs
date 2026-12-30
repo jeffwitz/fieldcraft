@@ -470,3 +470,53 @@ fn a_smooth_face_has_no_sharp_edges_inside() {
     assert_eq!(count(&both, FeatureKind::Sharp), 0);
     assert_eq!(count(&both, FeatureKind::FaceBoundary), between);
 }
+
+#[test]
+fn facet_search_preserves_closed_boxes_indices_and_oriented_vertices() {
+    // Translation, cyclic frame and scale change at each draw. Include
+    // vertex contacts, the next float on either side and finite boxes.
+    let mut seed = 0x7d1a_482c_u32;
+    let mut unit = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        f64::from(seed) / f64::from(u32::MAX)
+    };
+    for trial in 0..50 {
+        let scale = 2.0_f64.powi(trial % 19 - 9);
+        let shift = [(); 3].map(|_| scale * (unit() - 0.5));
+        let mut mesh = if trial % 2 == 0 { sphere(8, 6) } else { torus(8, 7) };
+        for x in &mut mesh.0 {
+            x.rotate_left(trial as usize % 3);
+            *x = std::array::from_fn(|k| x[k] * scale + shift[k]);
+        }
+        let s = prepare(&mesh).unwrap();
+        let index = s.facet_search();
+        for &p in s.points().iter().step_by(5) {
+            let r = unit() * scale;
+            for (lo, hi) in [
+                (p, p),
+                (p.map(f64::next_down), p.map(f64::next_down)),
+                (p.map(f64::next_up), p.map(f64::next_up)),
+                (p.map(|x| x - r), p.map(|x| x + r)),
+            ] {
+                let mut expected = Vec::new();
+                for (i, t) in s.triangles().iter().enumerate() {
+                    let [a, b, c] = t.map(|v| s.points()[v as usize]);
+                    if !(0..3).any(|k| hi[k] < a[k].min(b[k]).min(c[k]) || lo[k] > a[k].max(b[k]).max(c[k])) {
+                        expected.push(i);
+                    }
+                }
+                let mut found = Vec::new();
+                assert!(!index.any_in_box(lo, hi, |i, vertices| {
+                    assert_eq!(vertices, s.triangles()[i].map(|v| s.points()[v as usize]));
+                    found.push(i);
+                    false
+                }));
+                found.sort_unstable();
+                assert_eq!(found, expected);
+                assert_eq!(index.any_in_box(lo, hi, |_, _| true), !expected.is_empty());
+            }
+        }
+        assert!(!index.any_in_box([1.; 3], [0.; 3], |_, _| true));
+        assert!(!index.any_in_box([f64::NAN; 3], [0.; 3], |_, _| true));
+    }
+}

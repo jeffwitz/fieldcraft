@@ -516,6 +516,32 @@ fn check_native_balance(s: &mut Session, volume: f64, expected: [f64; 3]) {
 }
 
 #[test]
+fn iga_native_spacing_obeys_the_saved_choice() {
+    let (_dir, mut s) = block(MM);
+    native_load_step(&mut s, "Block", "F1:-x", "F1:-y");
+    s.execute("mesh.iga", &json!({"step":"Combined","resolve":"native_uniform","spacing":1})).unwrap();
+    let before = json!(s.model.steps());
+    let n = s.journal.len();
+    let err = s.execute("solve.run", &json!({})).unwrap_err();
+    assert!(err.to_string().contains("stiffness blocks"), "{err}");
+    assert_eq!(json!(s.model.steps()), before);
+    assert_eq!(s.journal.len(), n);
+    s.execute("mesh.iga", &json!({"step":"Combined","resolve":"native_uniform"})).unwrap();
+    let automatic = json!(s.model.steps());
+    let result = s.execute("solve.run", &json!({})).unwrap();
+    let summary = &result["steps"][0]["summary"];
+    assert_eq!(summary["automatic_spacing"], true);
+    let expected = (101.6_f64.powi(2) + 50.8_f64.powi(2) + 25.4_f64.powi(2)).sqrt() / 24.;
+    assert!((summary["spacing"].as_f64().unwrap() - expected).abs() < 1e-8, "{summary}");
+    assert_eq!(json!(s.model.steps()), automatic);
+    let links = s.execute("results.iga.faces", &json!({"step":"Combined"})).unwrap();
+    assert!((links["spacing"].as_f64().unwrap() - expected).abs() < 1e-8);
+    for f in links["faces"].as_array().unwrap() {
+        assert_eq!(f["trace_degree_range"], json!([3, 3]));
+    }
+}
+
+#[test]
 fn iga_native_load_sets_and_activation() {
     let (_dir, mut s) = block(MM);
     native_load_step(&mut s, "Block", "F1:-x", "F1:-y");
@@ -528,7 +554,48 @@ fn iga_native_load_sets_and_activation() {
     s.execute("model.step.edit", &json!({"name":"Combined","loads":["Weight"]})).unwrap();
     let direct = s.execute("solve.static.iga", &json!({"step":"Combined","spacing":40,"resolve":"native_uniform"})).unwrap();
     assert_eq!(direct["volume_solver"], "parents");
+    assert_eq!(direct["automatic_spacing"], false);
+    assert!((direct["spacing"].as_f64().unwrap() - 40.).abs() < 1e-8);
+    let links = s.execute("results.iga.faces", &json!({"step":"Combined"})).unwrap();
+    assert!((links["spacing"].as_f64().unwrap() - 40.).abs() < 1e-8);
     assert!((direct["applied_total"][2].as_f64().unwrap() - weight).abs() < 1e-8);
+}
+
+#[test]
+fn iga_native_surface_load_edges_persist_and_balance() {
+    let (dir, mut s) = block(MM);
+    native_load_step(&mut s, "Block", "F1:-x", "F1:-y");
+    let coarse = s.execute("solve.run", &json!({})).unwrap();
+    let earlier = &coarse["steps"][0]["summary"];
+    s.execute("mesh.iga", &json!({"step":"Combined","spacing":30,"resolve":"native_loads"})).unwrap();
+    let path = dir.path().join("loaded.fc");
+    s.execute("file.save_as", &json!({"path":path,"geometry":"embed"})).unwrap();
+
+    let mut study = Session::default();
+    study.execute("file.open", &json!({"path":path})).unwrap();
+    let check = study.execute("model.check", &json!({})).unwrap();
+    assert_eq!(check["ready"], true, "{check}");
+    let result = study.execute("solve.run", &json!({})).unwrap();
+    let r = &result["steps"][0]["summary"];
+    assert_eq!(r["resolve"], "native_loads");
+    assert_eq!(r["volume_solver"], "parents");
+    assert!(r["knot_spans"].as_u64().unwrap() > earlier["knot_spans"].as_u64().unwrap());
+    assert!(r["strain_energy"].as_f64().unwrap() > earlier["strain_energy"].as_f64().unwrap());
+    let weight = -9810. * 2.7e-9 * 101.6 * 50.8 * 25.4;
+    for (i, force) in [13. - 50.8 * 25.4, 17. - 0.25 * 101.6 * 25.4, 29. + weight].into_iter().enumerate() {
+        assert!((r["applied_total"][i].as_f64().unwrap() - force).abs() < 1e-6);
+        assert!((r["reaction_total"][i].as_f64().unwrap() + force).abs() < 1e-6);
+    }
+
+    study.execute("model.step.edit", &json!({"name":"Combined","loads":["Weight"]})).unwrap();
+    let before = json!(study.model.steps());
+    let n = study.journal.len();
+    let check = study.execute("model.check", &json!({})).unwrap();
+    assert_eq!(check["ready"], false, "{check}");
+    let error = study.execute("solve.run", &json!({})).unwrap_err();
+    assert!(error.to_string().contains("gravity alone"), "{error}");
+    assert_eq!(before, json!(study.model.steps()));
+    assert_eq!(n, study.journal.len());
 }
 
 #[test]
@@ -539,9 +606,9 @@ fn iga_native_load_set_refusals() {
     s.execute("model.load.create", &json!({"name":"Overlap","type":"pressure","set":"X","magnitude":1})).unwrap();
     s.execute("model.load.create", &json!({"name":"Nodal","type":"force","target":{"set":"End"},"vector":[1,2,3],"distribution":"per_node"}))
         .unwrap();
-    for (bc, load, reason) in
-        [("Roller", "Pull", "full zero displacement"), ("HoldY", "Overlap", "fully prescribed"), ("HoldY", "Nodal", "every node")]
-    {
+    s.execute("model.step.edit", &json!({"name":"Combined","loads":["Pull"],"boundary_conditions":["HoldX","Roller"]})).unwrap();
+    s.execute("solve.run", &json!({})).unwrap();
+    for (bc, load, reason) in [("HoldY", "Overlap", "fully prescribed"), ("HoldY", "Nodal", "every node")] {
         s.execute("model.step.edit", &json!({"name":"Combined","loads":[load],"boundary_conditions":["HoldX",bc]})).unwrap();
         let check = s.execute("model.check", &json!({})).unwrap();
         assert_eq!(check["ready"], false, "{check}");
@@ -581,6 +648,8 @@ fn iga_native_cross_drill_with_world_loads() {
         {"command":"timeline.add","params":{"feature":{"type":"cylinder","base":[0,25,5],"axis":[1,0,0],"radius":"2.0","height":"80.0","operation":"cut","id":2,"suppressed":false,"name":"F2","body_names":["Body1"]}}}
     ]));
     native_load_step(&mut s, "Body1", "F2:side", "F1:-y");
+    // No special grading is needed to select the world-space analysis.
+    s.execute("mesh.iga", &json!({"step":"Combined","spacing":30})).unwrap();
     let end = 50. * 10. - std::f64::consts::PI * 2_f64.powi(2);
     let volume = 80. * end;
     check_native_balance(&mut s, volume, [13. - end, 17. - 0.25 * 800., 29. - 9810. * 2.7e-9 * volume]);
@@ -593,6 +662,10 @@ fn iga_native_face_map_tracks_analysis_and_rejects_stale_or_foreign_slots() {
     let step = json!({"step":"Combined"});
     assert!(s.execute("results.iga.faces", &step).is_err());
     let solve = s.execute("solve.run", &json!({})).unwrap();
+    let initial = s.result("Combined").unwrap().grid().unwrap().native.clone().unwrap();
+    // Copies of a live field share an identity. A new solve must get its own,
+    // even when a face name survives the change of knot spacing.
+    assert_eq!(s.result("Combined").unwrap().grid().unwrap().native.as_ref(), Some(&initial));
     let map = s.execute("results.iga.faces", &step).unwrap();
     assert_eq!(map["faces"], solve["steps"][0]["summary"]["face_map"]);
     let faces = map["faces"].as_array().unwrap();
@@ -622,7 +695,742 @@ fn iga_native_face_map_tracks_analysis_and_rejects_stale_or_foreign_slots() {
     s.execute("mesh.iga", &json!({"step":"Combined","spacing":18,"resolve":"native_uniform"})).unwrap();
     assert!(s.execute("results.iga.faces", &step).is_err());
     s.execute("solve.run", &json!({})).unwrap();
+    assert_ne!(s.result("Combined").unwrap().grid().unwrap().native.as_ref(), Some(&initial));
     let updated = s.execute("results.iga.faces", &json!({"step":"Combined","face":"F1:+x"})).unwrap();
     assert_eq!(updated["faces"][0]["spans"], 6);
     assert_eq!(updated["faces"][0]["controls"], 30);
+}
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn iga_native_component_planes_in_world_frame() {
+    let source: Value = serde_json::from_str(include_str!("../../tests/data/axis-support.json")).unwrap();
+    let (_dir, mut s) = design(source["script"]["commands"].clone());
+    native_load_step(&mut s, "Body1", "F1:-x", "F1:-y");
+    s.execute("model.set.create", &json!({"name":"Bottom","geometry":[{"body":"Body1","face":"F1:-z"}]})).unwrap();
+    for bc in [
+        json!({"name":"Normal","type":"symmetry","target":{"set":"Y"},"plane":"y"}),
+        json!({"name":"Roll","type":"frictionless","target":{"set":"X"}}),
+        json!({"name":"Z","type":"displacement","target":{"set":"Bottom"},"values":[null,null,0,null,null,null]}),
+        json!({"name":"Drive","type":"displacement","target":{"set":"Back"},"values":[null,0.04,null,null,null,null]}),
+    ] {
+        s.execute("model.boundary_condition.create", &bc).unwrap();
+    }
+    let area = 60. * 30. - std::f64::consts::PI * 36.;
+    for driven in [false, true] {
+        let mut bcs = vec!["Normal", "Roll", "Z"];
+        if driven {
+            bcs.push("Drive");
+        }
+        let loads = if driven { vec![] } else { vec!["PY"] };
+        s.execute("model.step.edit", &json!({"name":"Combined","loads":loads,"boundary_conditions":bcs})).unwrap();
+        let reply = s.execute("solve.run", &json!({})).unwrap();
+        let r = &reply["steps"][0]["summary"];
+        let strain = if driven { 0.001 } else { -0.25 / 70000. };
+        let energy = 0.5 * area * 40. * 70000. * strain * strain;
+        assert!((r["strain_energy"].as_f64().unwrap() / energy - 1.).abs() < 1e-7, "{r}");
+        let face = s.execute("results.iga.faces", &json!({"step":"Combined","face":"F1:-y"})).unwrap();
+        let id = &face["faces"][0]["regions"][0];
+        let detail = s.execute("results.iga.faces", &json!({"step":"Combined","face":"F1:-y","region":id})).unwrap();
+        for c in detail["trace"]["controls"].as_array().unwrap() {
+            assert_eq!(c["component_rows"].as_array().unwrap().len(), 3);
+            assert!(c["displacement_coefficient"][1].as_f64().unwrap().abs() < 1e-10);
+        }
+    }
+}
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn iga_native_named_stock_and_pocket_finishes() {
+    let pi = std::f64::consts::PI;
+    let a = 1. - pi / 4.;
+    let pocket = 40000. - 6. * (800. - 64. * a);
+    // Integrate the area lost from the rounded pocket over the unit
+    // floor radius, with inset d and area change perimeter*d - pi*d².
+    let floor = (88. + 8. * pi) * a - pi * (5. / 3. - pi / 2.);
+    for (source, expected, route) in [
+        (include_str!("../../tests/data/arete_haute_R1.json"), 40000. - 80. * a, "compact"),
+        (include_str!("../../tests/data/usinage_coins_R4_seuls.json"), pocket, "compact"),
+        (include_str!("../../tests/data/usinage_coins_R4_fond_R1.json"), pocket + floor, "compact"),
+        // Integrate the flared bore at radius 8 + z on its last millimetre.
+        (include_str!("../../tests/data/g_trou_chanfrein_1.json"), 40000. - pi * (640. + 8. + 1. / 3.), "edge_layers"),
+    ] {
+        let input: Value = serde_json::from_str(source).unwrap();
+        let (_dir, mut s) = design(input["script"]["commands"].clone());
+        native_load_step(&mut s, "Body1", "F1:-x", "F1:-y");
+        s.execute("model.step.edit", &json!({"name":"Combined","loads":["PY"],"boundary_conditions":["HoldX"]})).unwrap();
+        let reply = s.execute("solve.run", &json!({})).unwrap();
+        let r = &reply["steps"][0]["summary"];
+        {
+            assert_eq!(r["construction"], route, "{r}");
+            eprintln!("{route} volume={} unknowns={} energy={} reaction={}", r["volume"], r["unknowns"], r["strain_energy"], r["reaction_total"]);
+        }
+        assert!((r["volume"].as_f64().unwrap() - expected).abs() < 1e-4, "{r}");
+        assert_eq!(r["volume_solver"], "parents");
+        assert!((r["reaction_total"][1].as_f64().unwrap() - 200.).abs() < 1e-5, "{r}");
+        assert!(r["strain_energy"].as_f64().unwrap() > 0.);
+    }
+}
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn iga_native_separated_tool_frames() {
+    let pi = std::f64::consts::PI;
+    for (file, volume, load) in [
+        (include_str!("../../tests/data/h_deux_dir_separes.json"), 60. * 40. * 30. - pi * 25. * 70., 1200.),
+        (include_str!("../../tests/data/h_equerre_2dir.json"), (60. + 32.) * 40. * 8. - pi * (25. + 36.) * 8., 320.),
+    ] {
+        let input: Value = serde_json::from_str(file).unwrap();
+        let (_dir, mut s) = design(input["script"]["commands"].clone());
+        native_load_step(&mut s, "Body1", "F1:-z", "F1:-y");
+        // No special grading is needed to select the world-space analysis.
+        s.execute("mesh.iga", &json!({"step":"Combined","spacing":30})).unwrap();
+        s.execute("model.step.edit", &json!({"name":"Combined","loads":["PX"],"boundary_conditions":["HoldX"]})).unwrap();
+        let reply = s.execute("solve.run", &json!({}));
+        let reply = reply.unwrap();
+        let r = &reply["steps"][0]["summary"];
+        assert_eq!(r["volume_solver"], "parents");
+        assert!((r["reaction_total"][0].as_f64().unwrap() - load).abs() < 1e-5, "{r}");
+        assert!((r["volume"].as_f64().unwrap() - volume).abs() < 1e-4, "{r}");
+        assert!(r["strain_energy"].as_f64().unwrap() > 0.);
+    }
+}
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn iga_native_stepped_bore_loads() {
+    let source: Value = serde_json::from_str(include_str!("../../tests/data/v_lamage.json")).unwrap();
+    let (_dir, mut s) = design(source["script"]["commands"].clone());
+    native_load_step(&mut s, "Body1", "F1:-x", "F1:-y");
+    for (name, face, magnitude) in [("Bore", "F2:side", 1.), ("Seat", "F3:side", 2.)] {
+        s.execute("model.set.create", &json!({"name":name,"geometry":[{"body":"Body1","face":face}]})).unwrap();
+        s.execute("model.load.create", &json!({"name":name,"type":"pressure","set":name,"magnitude":magnitude})).unwrap();
+    }
+    s.execute("model.step.edit", &json!({"name":"Combined","loads":["Bore","Seat"],"boundary_conditions":["HoldY"]})).unwrap();
+    s.execute("mesh.iga", &json!({"step":"Combined","spacing":8,"resolve":"native_edges"})).unwrap();
+    let reply = s.execute("solve.run", &json!({})).unwrap();
+    let r = &reply["steps"][0]["summary"];
+    assert_eq!(r["volume_solver"], "parents");
+    let energy = r["strain_energy"].as_f64().unwrap();
+    // Public engineering regression at fixed size, not a continuum limit.
+    assert!((energy - 0.2059).abs() < 0.0005, "{r}");
+    eprintln!("Native shoulder energy {energy}, unknowns {}", r["unknowns"]);
+}
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn iga_native_connected_cap_finishes() {
+    // At height s in the unit round the wall offset is
+    // 1 - sqrt(1 - (1 - s)^2). Integrate its first and second powers.
+    let pi = std::f64::consts::PI;
+    let a = 1. - pi / 4.;
+    let square = 5. / 3. - pi / 2.;
+    for (source, volume) in [
+        (include_str!("../../tests/data/bossage_R1.json"), 40000. + 512. * pi + pi * (16. * a + square)),
+        (include_str!("../../tests/data/deux_poches_2_profondeurs_R1.json"), 36000. + 20. * a),
+        (include_str!("../../tests/data/poche_L_R1.json"), 34264. + 160. * a - 4. * square),
+    ] {
+        let input: Value = serde_json::from_str(source).unwrap();
+        let (_dir, mut s) = design(input["script"]["commands"].clone());
+        native_load_step(&mut s, "Body1", "F1:-x", "F1:-y");
+        s.execute("model.step.edit", &json!({"name":"Combined","loads":["PY"],"boundary_conditions":["HoldX"]})).unwrap();
+        let reply = s.execute("solve.run", &json!({})).unwrap();
+        let r = &reply["steps"][0]["summary"];
+        assert_eq!(r["volume_solver"], "parents");
+        assert!((r["reaction_total"][1].as_f64().unwrap() - 200.).abs() < 1e-5, "{r}");
+        assert!((r["volume"].as_f64().unwrap() - volume).abs() < 1e-4, "{r}");
+        assert!(r["strain_energy"].as_f64().unwrap() > 0.);
+    }
+}
+
+// Slice the overlap of two perpendicular cylinders normal to both axes.
+// x = r sin(t) removes the endpoint square-root singularity.
+fn bore_overlap(r: f64, other: f64) -> f64 {
+    let n = 512;
+    let h = std::f64::consts::FRAC_PI_2 / n as f64;
+    let at = |t: f64| 8. * (r * t.cos()).powi(2) * (other.powi(2) - (r * t.sin()).powi(2)).max(0.).sqrt();
+    (0..=n)
+        .map(|k| {
+            let w = if k == 0 || k == n {
+                1.
+            } else if k % 2 == 0 {
+                2.
+            } else {
+                4.
+            };
+            w * at(h * k as f64)
+        })
+        .sum::<f64>()
+        * h
+        / 3.
+}
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn iga_native_crossing_through_walls() {
+    let input: Value = serde_json::from_str(include_str!("../../tests/data/h_croises.json")).unwrap();
+    for (r, route) in [(6_f64, "synchronized_sweeps"), (5., "exact_crossed_bores")] {
+        let mut commands = input["script"]["commands"].clone();
+        commands[1]["params"]["feature"]["radius"] = json!(r.to_string());
+        let (_dir, mut s) = design(commands);
+        native_load_step(&mut s, "Body1", "F1:-z", "F1:-y");
+        // No special grading is needed to select the world-space analysis.
+        s.execute("mesh.iga", &json!({"step":"Combined","spacing":30})).unwrap();
+        s.execute("model.step.edit", &json!({"name":"Combined","loads":["PX"],"boundary_conditions":["HoldX"]})).unwrap();
+        let reply = s.execute("solve.run", &json!({})).unwrap();
+        let summary = &reply["steps"][0]["summary"];
+        let volume = 60. * 40. * 30. - std::f64::consts::PI * (r * r * 40. + 25. * 30.) + bore_overlap(5., r);
+        assert_eq!(summary["construction"], route);
+        assert_eq!(summary["volume_solver"], "parents");
+        let delta = summary["volume"].as_f64().unwrap() - volume;
+        eprintln!("{route} volume difference {delta} energy {} unknowns {}", summary["strain_energy"], summary["unknowns"]);
+        assert!(delta.abs() < if r == 5. { 1e-4 } else { 0.02 });
+        assert!((summary["reaction_total"][0].as_f64().unwrap() - 1200.).abs() < 1e-5);
+        assert!(summary["strain_energy"].as_f64().unwrap() > 0.);
+        assert_eq!(summary["profile_bound_mm"].is_string(), r != 5.);
+    }
+}
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn iga_native_crossing_wall_support() {
+    let input: Value = serde_json::from_str(include_str!("../../tests/data/h_croises.json")).unwrap();
+    for depth in [40., 33.] {
+        let mut commands = input["script"]["commands"].clone();
+        commands[1]["params"]["feature"]["height"] = json!(depth.to_string());
+        let (_dir, mut s) = design(commands);
+        native_load_step(&mut s, "Body1", "F2:side", "F1:-y");
+        s.execute("model.step.edit", &json!({"name":"Combined","loads":["PX"],"boundary_conditions":["HoldX"]})).unwrap();
+        let reply = s.execute("solve.run", &json!({})).unwrap();
+        let summary = &reply["steps"][0]["summary"];
+        assert_eq!(summary["construction"], "synchronized_sweeps");
+        let faces = summary["face_map"].as_array().unwrap();
+        let wall = faces.iter().find(|f| f["face"] == "F2:side").unwrap();
+        // Independently integrate the two missing windows on the larger wall.
+        // Substitute R sin(theta) = r sin(t) to remove the endpoint singularity.
+        let dt = std::f64::consts::FRAC_PI_2 / 1024.;
+        let removed: f64 = (0..1024)
+            .map(|k| {
+                let t = dt * (k as f64 + 0.5);
+                8. * 6. * (5. * t.cos()).powi(2) * dt / (36. - (5. * t.sin()).powi(2)).sqrt()
+            })
+            .sum();
+        let expected = std::f64::consts::TAU * 6. * depth - removed;
+        let area = wall["area"].as_f64().unwrap();
+        eprintln!("bore wall area {area} expected {expected} energy {}", summary["strain_energy"]);
+        assert!((area - expected).abs() < 0.02);
+        assert!((summary["reaction_total"][0].as_f64().unwrap() - 1200.).abs() < 1e-5);
+        assert!(wall["regions"].as_array().unwrap().len() > 1);
+        let params = json!({"step":"Combined","face":"F2:side","region":wall["regions"][0]});
+        let trace = s.execute("results.iga.faces", &params).unwrap();
+        assert!(!trace["trace"]["controls"].as_array().unwrap().is_empty());
+    }
+}
+
+#[test]
+#[ignore = "heavy: exercise the native solve and both cut bottoms"]
+fn iga_native_crossing_blind_floors() {
+    let source: Value = serde_json::from_str(include_str!("../../tests/data/h_croises.json")).unwrap();
+    let mut commands = source["script"]["commands"].clone();
+    commands[1]["params"]["feature"]["height"] = json!("20");
+    commands[2]["params"]["feature"]["height"] = json!("15");
+    let (_dir, mut s) = design(commands);
+    native_load_step(&mut s, "Body1", "F1:-x", "F1:-y");
+    for (alias, face) in [("BottomA", "F2:top"), ("BottomB", "F3:top")] {
+        s.execute("model.set.create", &json!({"name":alias,"geometry":[{"body":"Body1","face":face}]})).unwrap();
+        s.execute("model.load.create", &json!({"name":alias,"type":"pressure","set":alias,"magnitude":1.})).unwrap();
+    }
+    s.execute("model.step.edit", &json!({"name":"Combined","loads":["BottomA","BottomB"],"boundary_conditions":["HoldX"]})).unwrap();
+    let reply = s.execute("solve.run", &json!({})).unwrap();
+    let summary = &reply["steps"][0]["summary"];
+    let pi = std::f64::consts::PI;
+    let v = 72000. - pi * (36. * 20. + 25. * 15.) + bore_overlap(5., 6.) / 4.;
+    let angle = (5.0_f64 / 6.).asin();
+    let areas = [36. * (pi - angle) - 5. * 11.0_f64.sqrt(), 25. * pi / 2.];
+    eprintln!(
+        "dual volume {} expected {v}, reaction {} expected {areas:?}, energy {} unknowns {}",
+        summary["volume"], summary["reaction_total"], summary["strain_energy"], summary["unknowns"]
+    );
+    assert!((summary["volume"].as_f64().unwrap() - v).abs() < 0.02);
+    assert!(summary["strain_energy"].as_f64().unwrap() > 0.);
+    for (i, face) in ["F2:top", "F3:top"].into_iter().enumerate() {
+        let entry = summary["face_map"].as_array().unwrap().iter().find(|f| f["face"] == face).unwrap();
+        assert!((entry["area"].as_f64().unwrap() - areas[i]).abs() < 0.02);
+        assert!((summary["reaction_total"][i + 1].as_f64().unwrap() + areas[i]).abs() < 0.02);
+        let trace = s.execute("results.iga.faces", &json!({"step":"Combined","face":face,"region":entry["regions"][0]})).unwrap();
+        assert!(!trace["trace"]["controls"].as_array().unwrap().is_empty());
+    }
+}
+
+#[test]
+#[ignore = "heavy: exercise a tilted cylindrical face through the native solve"]
+fn iga_native_oblique_drill() {
+    let source: Value = serde_json::from_str(include_str!("../../tests/data/h_croises.json")).unwrap();
+    let mut commands = source["script"]["commands"].as_array().unwrap()[..2].to_vec();
+    let f = &mut commands[1]["params"]["feature"];
+    f["axis"] = json!([1., 1., 5.]);
+    f["base"] = json!([24., 16., -10.]);
+    f["height"] = json!("60");
+    let (_dir, mut s) = design(json!(commands));
+    native_load_step(&mut s, "Body1", "F2:side", "F1:-y");
+    // No special grading is needed to select the world-space analysis.
+    s.execute("mesh.iga", &json!({"step":"Combined","spacing":30})).unwrap();
+    s.execute("model.step.edit", &json!({"name":"Combined","loads":["PX"],"boundary_conditions":["HoldX"]})).unwrap();
+    let reply = s.execute("solve.run", &json!({})).unwrap();
+    let r = &reply["steps"][0]["summary"];
+    assert_eq!(r["construction"], "oblique_drill");
+    let length = 30. * 27.0_f64.sqrt() / 5.;
+    let wall = r["face_map"].as_array().unwrap().iter().find(|f| f["face"] == "F2:side").unwrap();
+    eprintln!("oblique volume {} area {} energy {} reaction {}", r["volume"], wall["area"], r["strain_energy"], r["reaction_total"]);
+    assert!((r["volume"].as_f64().unwrap() - (72000. - std::f64::consts::PI * 36. * length)).abs() < 0.02);
+    assert!((wall["area"].as_f64().unwrap() - std::f64::consts::TAU * 6. * length).abs() < 0.02);
+    assert!((r["reaction_total"][0].as_f64().unwrap() - 1200.).abs() < 1e-5);
+    assert!(r["strain_energy"].as_f64().unwrap() > 0.);
+    let trace = s.execute("results.iga.faces", &json!({"step":"Combined","face":"F2:side","region":wall["regions"][0]})).unwrap();
+    assert!(!trace["trace"]["controls"].as_array().unwrap().is_empty());
+}
+
+#[test]
+#[ignore = "heavy: exercise the native solve on two tilted intersecting cylinders"]
+fn iga_native_oblique_pair() {
+    let source: Value = serde_json::from_str(include_str!("../../tests/data/h_croises.json")).unwrap();
+    let mut commands = source["script"]["commands"].clone();
+    for (i, p, d) in [(1, [27, -10, 9], [1, 10, 2]), (2, [33, 20, -15], [-1, 0, 10])] {
+        let f = &mut commands[i]["params"]["feature"];
+        f["axis"] = json!(d);
+        f["base"] = json!(p);
+        f["height"] = json!("65");
+    }
+    let (_dir, mut s) = design(commands);
+    native_load_step(&mut s, "Body1", "F2:side", "F1:-y");
+    s.execute("model.step.edit", &json!({"name":"Combined","loads":["PX"],"boundary_conditions":["HoldX"]})).unwrap();
+    let result = s.execute("solve.run", &json!({})).unwrap();
+    let r = &result["steps"][0]["summary"];
+    // The overlap is stretched by the reciprocal sine of the included angle.
+    let sin = (1. - 19_f64.powi(2) / (105. * 101.)).sqrt();
+    let volume = 72000. - std::f64::consts::PI * (36. * 4. * 105_f64.sqrt() + 25. * 3. * 101_f64.sqrt()) + bore_overlap(5., 6.) / sin;
+    eprintln!("oblique pair volume {} expected {volume}, energy {} reaction {}", r["volume"], r["strain_energy"], r["reaction_total"]);
+    assert_eq!(r["construction"], "oblique_pair");
+    assert!((r["volume"].as_f64().unwrap() - volume).abs() < 0.02);
+    assert!((r["reaction_total"][0].as_f64().unwrap() - 1200.).abs() < 1e-5);
+    assert!(r["strain_energy"].as_f64().unwrap() > 0.);
+    let wall = r["face_map"].as_array().unwrap().iter().find(|f| f["face"] == "F2:side").unwrap();
+    let trace = s.execute("results.iga.faces", &json!({"step":"Combined","face":"F2:side","region":wall["regions"][0]})).unwrap();
+    assert!(!trace["trace"]["controls"].as_array().unwrap().is_empty());
+}
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn iga_native_runouts_and_meeting_bands() {
+    // Movement of the transverse stations must not change the trimmed
+    // faces or the signed material removed at a common vertex.
+    let a = 1. - std::f64::consts::PI / 4.;
+    for (source, volume, area, max_order) in [
+        (include_str!("../../tests/data/y_trois_chanfreins_un_coin.json"), 40000. - 2. * (80. + 50. + 10.) + 6., 500. - 2., 8),
+        (include_str!("../../tests/data/y_marche_aretes_verticales_R3.json"), 36000. - 2. * 90. * a, 400., 12),
+        (include_str!("../../tests/data/g_nervure_pied_R1.json"), 60. * 40. * 8. + 8. * 40. * 32. + 20. * 6. * 16. + 40. * a, 320., 12),
+    ] {
+        let input: Value = serde_json::from_str(source).unwrap();
+        let (_dir, mut s) = design(input["script"]["commands"].clone());
+        native_load_step(&mut s, "Body1", "F1:-z", "F1:-y");
+        s.execute("model.step.edit", &json!({"name":"Combined","loads":["PX"],"boundary_conditions":["HoldX"]})).unwrap();
+        let reply = s.execute("solve.run", &json!({})).unwrap();
+        let r = &reply["steps"][0]["summary"];
+        eprintln!("Finished volume={} expected={volume} energy={} reaction={}", r["volume"], r["strain_energy"], r["reaction_total"]);
+        assert_eq!(r["construction"], "edge_layers");
+        assert_eq!(r["volume_solver"], "parents");
+        assert_eq!(r["degree_range"], json!([3, r["degree"]]));
+        assert_eq!(r["gauss_order_range"], json!([8, max_order]));
+        assert!((r["reaction_total"][0].as_f64().unwrap() - area).abs() < 1e-5, "{r}");
+        assert!((r["volume"].as_f64().unwrap() - volume).abs() < 1e-4, "{r}");
+        assert!(r["strain_energy"].as_f64().unwrap() > 0.);
+        // Reversing the path must reverse its readings, including visits
+        // to an interface and the gaps on both sides of the design.
+        let ends = [[-1., 5., 4.], [81., 5., 4.]];
+        for field in ["displacement_x", "von_mises"] {
+            let mut query =
+                |line: [[f64; 3]; 2]| s.execute("results.path", &json!({"step":"Combined","points":line,"samples":83,"field":field})).unwrap();
+            let f = query(ends);
+            let b = query([ends[1], ends[0]]);
+            assert_eq!(f["evaluation"], "native_iga");
+            let values = f["values"].as_array().unwrap();
+            assert!(values.iter().any(Value::is_number));
+            assert!(values.first().unwrap().is_null() && values.last().unwrap().is_null());
+            for key in ["xyz", "values"] {
+                assert!(f[key].as_array().unwrap().iter().eq(b[key].as_array().unwrap().iter().rev()));
+            }
+        }
+        for face in ["F1:-z", "F1:+x"] {
+            let map = s.execute("results.iga.faces", &json!({"step":"Combined","face":face})).unwrap();
+            assert!(map["faces"][0]["spans"].as_u64().unwrap() > 0);
+        }
+    }
+}
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn iga_native_pressures_on_the_selected_analytic_blend_use_the_projected_area() {
+    // The conical and toroidal strips have different areas and tractions.
+    // Their vertical resultants agree since both project onto the annulus.
+    let annulus = std::f64::consts::PI * (9.0_f64.powi(2) - 8.0_f64.powi(2));
+    let rim = "F3:blend(F1:+z|F2:side)";
+    // An octant projects on a quarter disk in each direction.
+    let sphere = "F3:blend(F2:-y|F2:-z)#[F3:blend(F2:+x|F2:-y),F3:blend(F2:+x|F2:-z)]";
+    let quarter = std::f64::consts::PI * 1.5_f64.powi(2) / 4.;
+    for (source, name, reaction) in [
+        (include_str!("../../tests/data/g_trou_chanfrein_1.json"), rim, [0., 0., annulus]),
+        (include_str!("../../tests/data/g_trou_bord_R1.json"), rim, [0., 0., annulus]),
+        (include_str!("../../tests/data/cut_fillet_mixed_2.json"), sphere, [-quarter, quarter, quarter]),
+    ] {
+        let input: Value = serde_json::from_str(source).unwrap();
+        let (_dir, mut s) = design(input["script"]["commands"].clone());
+        native_load_step(&mut s, "Body1", "F1:-z", "F1:-y");
+        s.execute("model.set.create", &json!({"name":"Collar","geometry":[{"body":"Body1","face":name}]})).unwrap();
+        s.execute("model.load.create", &json!({"name":"Contact","type":"pressure","set":"Collar","magnitude":1.0})).unwrap();
+        s.execute("model.step.edit", &json!({"name":"Combined","loads":["Contact"],"boundary_conditions":["HoldX"]})).unwrap();
+        // Exercise the default grading of the stored Solve command.
+        s.execute("mesh.iga", &json!({"step":"Combined","spacing":30})).unwrap();
+        assert_eq!(s.execute("model.check", &json!({})).unwrap()["ready"], true);
+        let reply = s.execute("solve.run", &json!({})).unwrap();
+        let r = &reply["steps"][0]["summary"];
+        assert_eq!(r["construction"], "edge_layers");
+        assert_eq!(r["volume_solver"], "parents");
+        assert_eq!(r["degree_range"], json!([3, r["degree"]]));
+        assert_eq!(r["gauss_order_range"], json!([8, 8]));
+        assert!(r["strain_energy"].as_f64().unwrap() > 0.);
+        if name == sphere {
+            assert_eq!(r["degree_range"], json!([3, 5]));
+        }
+        for (i, expected) in reaction.into_iter().enumerate() {
+            assert!((r["reaction_total"][i].as_f64().unwrap() - expected).abs() < 1e-5, "{r}");
+            assert!((r["applied_total"][i].as_f64().unwrap() + expected).abs() < 1e-5, "{r}");
+        }
+        let map = s.execute("results.iga.faces", &json!({"step":"Combined","face":name})).unwrap();
+        assert!(map["faces"][0]["spans"].as_u64().unwrap() > 0);
+        // Accumulate both tangents from the actual parent address of
+        // each region. Do not copy the volume range to every face.
+        let mut tangents = Vec::new();
+        for id in map["faces"][0]["regions"].as_array().unwrap() {
+            let page = s.execute("results.iga.faces", &json!({"step":"Combined","face":name,"region":id})).unwrap();
+            let trace = &page["trace"];
+            assert!(page["windows"].is_null());
+            let matches: Vec<_> = map["windows"].as_array().unwrap().iter().filter(|w| w["region"] == *id).collect();
+            assert_eq!(matches.len(), 1);
+            for k in ["parent", "parent_id", "axis", "upper", "domain", "degrees"] {
+                assert_eq!(matches[0][k], trace[k]);
+            }
+            let normal = trace["axis"].as_u64().unwrap() as usize;
+            for (j, p) in trace["degrees"].as_array().unwrap().iter().enumerate() {
+                if j != normal {
+                    tangents.push(p.as_u64().unwrap());
+                }
+            }
+        }
+        let expected = json!([tangents.iter().min().unwrap(), tangents.iter().max().unwrap()]);
+        assert_eq!(map["faces"][0]["trace_degree_range"], expected);
+        if name == sphere {
+            assert_eq!(expected[1], 5);
+        }
+    }
+}
+
+fn load_two_surfaces(s: &mut Session, tags: [&str; 2]) -> Value {
+    for (i, face) in tags.iter().enumerate() {
+        let name = format!("Patch{i}");
+        s.execute("model.set.create", &json!({"name":name,"geometry":[{"body":"Body1","face":face}]})).unwrap();
+        s.execute("model.load.create", &json!({"name":format!("Pressure{i}"),"type":"pressure","set":name,"magnitude":i+1})).unwrap();
+    }
+    s.execute("model.step.edit", &json!({"name":"Combined","loads":["Pressure0","Pressure1"],"boundary_conditions":["HoldX"]})).unwrap();
+    s.execute("mesh.iga", &json!({"step":"Combined","spacing":30})).unwrap();
+    let ans = s.execute("solve.run", &json!({})).unwrap();
+    ans["steps"][0]["summary"].clone()
+}
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn iga_native_independent_margins_keep_their_named_pressure_and_size() {
+    let source = include_str!("../../tests/data/independent_margins.json");
+    let input: Value = serde_json::from_str(source).unwrap();
+    let (_dir, mut s) = design(input["script"]["commands"].clone());
+    native_load_step(&mut s, "Body1", "F1:-x", "F1:-y");
+    let tags = ["F4:blend(F1:-y|F2:side)", "F5:blend(F1:+z|F3:side#[F1:+z])"];
+    let result = load_two_surfaces(&mut s, tags);
+    assert_eq!(result["construction"], "edge_layers");
+    assert_eq!(result["volume_solver"], "parents");
+    // A round and a subsequent bevel on orthogonal entries have
+    // different projected annuli. Either label swap changes the vector.
+    let annulus = |r: f64, d: f64| std::f64::consts::PI * d * (2. * r + d);
+    let expected = [0., -annulus(5.25, 1.125), 2. * annulus(3.75, 0.75)];
+    for (i, v) in expected.into_iter().enumerate() {
+        assert!((result["reaction_total"][i].as_f64().unwrap() - v).abs() < 1e-5, "{result}");
+        assert!((result["applied_total"][i].as_f64().unwrap() + v).abs() < 1e-5, "{result}");
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for tag in tags {
+        let map = s.execute("results.iga.faces", &json!({"step":"Combined","face":tag})).unwrap();
+        let regions = map["faces"][0]["regions"].as_array().unwrap();
+        assert!(!regions.is_empty());
+        for region in regions {
+            assert!(seen.insert(region.as_u64().unwrap()));
+        }
+    }
+}
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn iga_native_curved_face_seams_cross_parent_boundaries() {
+    // The exported face seam is a meridian at angle 0.6131 rad on a
+    // quarter torus. Its pullback crosses the end wall and floor charts.
+    let input: Value = serde_json::from_str(include_str!("../../tests/data/y_rainure_oblongue_fond_R1.json")).unwrap();
+    let (_dir, mut s) = design(input["script"]["commands"].clone());
+    native_load_step(&mut s, "Body1", "F1:-z", "F1:-y");
+    let tags = ["F5:blend(F2:-z|F4:side#[F2:+y])", "F5:blend(F2:-z|F4:side#[F2:-y])"];
+    let r = load_two_surfaces(&mut s, tags);
+    assert_eq!(r["construction"], "compact");
+    assert_eq!(r["volumes"], 24);
+    let pi = std::f64::consts::PI;
+    let theta = 0.6131_f64;
+    let (a, b) = theta.sin_cos();
+    let radial = 4. + pi / 4.;
+    // Normal integrals over [theta,pi/2] and [-pi/2,theta], with
+    // independent pressures. The two fragments must not be interchanged.
+    let expected = [-radial * (3. + a), radial * b, 4.5 * (1.5 * pi + theta)];
+    let mut seen = std::collections::BTreeSet::new();
+    for (i, n) in tags.iter().enumerate() {
+        let reply = s.execute("results.iga.faces", &json!({"step":"Combined","face":n})).unwrap();
+        let f = &reply["faces"][0];
+        let angle = if i == 0 { pi / 2. - theta } else { pi / 2. + theta };
+        assert!((f["area"].as_f64().unwrap() - (2. * pi + 1.) * angle).abs() < 1e-5, "{f}");
+        for region in f["regions"].as_array().unwrap() {
+            assert!(seen.insert(region.as_u64().unwrap()));
+        }
+    }
+    for (i, x) in expected.into_iter().enumerate() {
+        assert!((r["reaction_total"][i].as_f64().unwrap() - x).abs() < 1e-5, "{r}");
+    }
+}
+
+#[test]
+fn iga_verification_surface_uses_the_design_identity_and_exact_chord() {
+    use std::sync::Arc;
+    let (_dir, session) = block(MM);
+    let unchanged = session.clone();
+    let mut edited = session.clone();
+    let tolerance = 0.0001_f64;
+    let initial = session.iga_part(tolerance).unwrap();
+    assert!(Arc::ptr_eq(&initial, &unchanged.iga_part(tolerance).unwrap()));
+
+    // A one-ULP difference must never return the coarser tessellation.
+    let different = edited.iga_part(tolerance.next_down()).unwrap();
+    assert!(!Arc::ptr_eq(&initial, &different));
+    assert!(Arc::ptr_eq(&different, &unchanged.iga_part(tolerance.next_down()).unwrap()));
+
+    // Replay and undo can yield the same name on a different immutable design.
+    edited.design = edited.design.as_deref().map(|d| Arc::new(d.clone()));
+    let rebuilt = edited.iga_part(tolerance.next_down()).unwrap();
+    assert!(!Arc::ptr_eq(&different, &rebuilt));
+    assert!(!Arc::ptr_eq(&rebuilt, &unchanged.iga_part(tolerance.next_down()).unwrap()));
+    edited.design = None;
+    assert!(edited.iga_part(tolerance.next_down()).is_err());
+}
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn iga_native_hydrostatic_runout() {
+    // All free faces are pressurised, including both blends. The affine
+    // reference fixes the energy, each reaction and the deviatoric stress.
+    let input: Value = serde_json::from_str(include_str!("../../tests/data/g_nervure_pied_R1.json")).unwrap();
+    let (_dir, mut s) = design(input["script"]["commands"].clone());
+    let mut run = |cmd, p: Value| s.execute(cmd, &p).unwrap();
+    run("model.set.create", json!({"name":"Part","geometry":[{"body":"Body1"}]}));
+    run("model.material.create", json!({"name":"Metal","elastic":{"type":"isotropic","young":70000,"poisson":0.33}}));
+    run("model.section.create", json!({"name":"Solid","set":"Part","material":"Metal","kind":{"type":"solid"}}));
+    for (name, axis) in [("X", "x"), ("Y", "y"), ("Z", "z")] {
+        run("model.set.create", json!({"name":name,"geometry":[{"body":"Body1","face":format!("F1:-{axis}")}]}));
+        run("model.boundary_condition.create", json!({"name":format!("Normal{name}"),"target":{"set":name},"type":"symmetry","plane":axis}));
+    }
+    let skin = ["F1:+x", "F1:+y", "F1:+z", "F2:+x", "F2:+z", "F3:+x", "F3:+y", "F3:-y", "F3:+z", "F4:blend(F1:+z|F3:-y)", "F4:blend(F1:+z|F3:+y)"]
+        .map(|face| json!({"body":"Body1","face":face}));
+    run("model.set.create", json!({"name":"Skin","geometry":skin}));
+    run("model.load.create", json!({"name":"Outside","type":"pressure","set":"Skin","magnitude":1.0}));
+    run(
+        "model.step.create",
+        json!({"name":"All","procedure":{"type":"static"},"boundary_conditions":["NormalX","NormalY","NormalZ"],"loads":["Outside"]}),
+    );
+    // Select ordinary IGA. No explicit resolution or manual parent override.
+    run("mesh.iga", json!({"step":"All","spacing":30}));
+    let checks = run("model.check", json!({}));
+    assert_eq!(checks["ready"], true, "{checks}");
+    let result = run("solve.run", json!({}));
+    let r = &result["steps"][0]["summary"];
+    assert_eq!(r["volume_solver"], "parents");
+    assert_eq!(r["face_map"].as_array().unwrap().len(), 14);
+    assert_eq!(r["gauss_order_range"], json!([8, 12]));
+    let volume = 60. * 40. * 8. + 8. * 40. * 32. + 20. * 6. * 16. + 40. * (1. - std::f64::consts::PI / 4.);
+    let energy = 1.5 * volume * (1. - 2. * 0.33) / 70000.;
+    assert!((r["strain_energy"].as_f64().unwrap() / energy - 1.).abs() < 1e-8, "{r}");
+    for (i, value) in [40. * 40., 60. * 8. + 8. * 32., 60. * 40.].into_iter().enumerate() {
+        assert!((r["reaction_total"][i].as_f64().unwrap() - value).abs() < 1e-5, "{r}");
+    }
+    assert!(r["max_von_mises"]["value"].as_f64().unwrap() < 1e-6, "{r}");
+    let counts = &r["surface_readings"];
+    assert_eq!(counts["unresolved"], 0);
+    assert_eq!(counts["with_stress"].as_u64().unwrap() + counts["displacement_only"].as_u64().unwrap(), r["samples"].as_u64().unwrap());
+    // On either singular endpoint the pressure gives an affine displacement,
+    // but no inverse gradient. The first point inside the plate has both.
+    for y in [16., 24.] {
+        let path = |field: &str| json!({"step":"All","points":[[28.,y,8.],[28.,y,7.5]],"samples":3,"field":field});
+        let u = run("results.path", path("displacement_x"));
+        let stress = run("results.path", path("stress_xx"));
+        for v in u["values"].as_array().unwrap() {
+            assert!((v.as_f64().unwrap() + 28. * (1. - 2. * 0.33) / 70000.).abs() < 1e-10, "{u}");
+        }
+        assert!(stress["values"][0].is_null(), "{stress}");
+        for v in &stress["values"].as_array().unwrap()[1..] {
+            assert!((v.as_f64().unwrap() + 1.).abs() < 1e-6, "{stress}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn iga_native_merged_coplanar_tool_faces() {
+    // Two rectangular cuts have a common floor and share only part of one
+    // wall. Both host faces keep the first tool's identity. The opposite
+    // return of the second tool must still be independently selectable.
+    let input: Value = serde_json::from_str(include_str!("../../tests/data/poche_L_R1.json")).unwrap();
+    let (_dir, mut s) = design(input["script"]["commands"].clone());
+    native_load_step(&mut s, "Body1", "F1:-z", "F2:-x");
+    let faces = [("Wall", "F2:-x", 2., (40. - 10.) * 5.), ("Return", "F3:+x", 3., (40. - 24.) * 5.), ("Floor", "F2:-z", 1.25, 48. * 12. + 14. * 16.)];
+    for (name, face, pressure, _) in faces {
+        s.execute("model.set.create", &json!({"name":name,"geometry":[{"body":"Body1","face":face}]})).unwrap();
+        s.execute("model.load.create", &json!({"name":format!("Press{name}"),"type":"pressure","set":name,"magnitude":pressure})).unwrap();
+    }
+    let inputs = json!({"name":"Combined","loads":["PressWall","PressReturn","PressFloor"],"boundary_conditions":["HoldX"]});
+    s.execute("model.step.edit", &inputs).unwrap();
+    s.execute("mesh.iga", &json!({"step":"Combined","spacing":30})).unwrap();
+    let result = s.execute("solve.run", &json!({})).unwrap();
+    let r = &result["steps"][0]["summary"];
+    let map = r["face_map"].as_array().unwrap();
+    assert_eq!(map.len(), 4);
+    for (_, face, _, area) in faces {
+        let binding = map.iter().find(|f| f["face"] == face).unwrap();
+        assert!((binding["area"].as_f64().unwrap() - area).abs() < 1e-6, "{binding}");
+    }
+    for (i, f) in [-60., 0., -1000.].into_iter().enumerate() {
+        assert!((r["applied_total"][i].as_f64().unwrap() - f).abs() < 1e-6, "{r}");
+        assert!((r["reaction_total"][i].as_f64().unwrap() + f).abs() < 1e-6, "{r}");
+    }
+    // A prescribed displacement must reach the same complete wall.
+    s.execute("model.step.edit", &json!({"name":"Combined","loads":["PX"],"boundary_conditions":["HoldY"]})).unwrap();
+    let result = s.execute("solve.run", &json!({})).unwrap();
+    let r = &result["steps"][0]["summary"];
+    let wall = r["face_map"].as_array().unwrap().iter().find(|f| f["face"] == "F2:-x").unwrap();
+    assert!((wall["area"].as_f64().unwrap() - 150.).abs() < 1e-6, "{wall}");
+    assert!((r["reaction_total"][0].as_f64().unwrap() - 500.).abs() < 1e-5, "{r}");
+}
+
+#[test]
+fn iga_native_exterior_peak_follows_a_rigid_motion_and_change_of_scale() {
+    // At a free end the maximum is between display vertices. A movement of
+    // the same part changes the automatic tessellation, but not the field.
+    let mut reference = None::<f64>;
+    for (design_text, scale, support, wall) in [
+        (include_str!("../../tests/data/bevel_upright.json"), 1., "F1:-z", "F3:blend(F2:-x|F2:-y)"),
+        (include_str!("../../tests/data/bevel_reframed.json"), 2., "F1:+x", "F3:blend(F2:+z|F2:-y)"),
+    ] {
+        let input: Value = serde_json::from_str(design_text).unwrap();
+        let (_dir, mut s) = design(input["script"]["commands"].clone());
+        native_load_step(&mut s, "Body1", support, wall);
+        s.execute("model.load.create", &json!({"name":"Push","type":"pressure","set":"Y","magnitude":1.})).unwrap();
+        s.execute("model.step.edit", &json!({"name":"Combined","loads":["Push"],"boundary_conditions":["HoldX"]})).unwrap();
+        s.execute("mesh.iga", &json!({"step":"Combined","spacing":30.*scale})).unwrap();
+        let result = s.execute("solve.run", &json!({})).unwrap();
+        let r = &result["steps"][0]["summary"];
+        let m = &r["max_displacement"];
+        assert_eq!(m["method"], "native_exterior", "{r}");
+        assert_eq!(m["complete"], true, "{m}");
+        assert!(m["parent"].is_number() && m["region"].is_number());
+        assert_eq!(m["body"], "Body1");
+        assert!(m["face"].is_string(), "{m}");
+        let travel = m["value"].as_f64().unwrap();
+        let magnitude = |u: &Value| u.as_array().unwrap().iter().map(|x| x.as_f64().unwrap().powi(2)).sum::<f64>().sqrt();
+        assert!((magnitude(&m["displacement"]) - travel).abs() < travel * 1e-10, "{m}");
+        let high = m["upper_estimate"].as_f64().unwrap();
+        assert!(high >= travel && high - travel <= high * f64::EPSILON.sqrt());
+        assert!(r["sampled_max_displacement"]["value"].as_f64().unwrap() <= high * (1. + 1e-6));
+        let scaled = travel / scale;
+        // A direct probe inside the original bevel already reaches this
+        // lower bound in mm. It also checks conversion of nested SI data.
+        assert!((5.148e-5..6.0e-5).contains(&scaled), "{m}");
+        let old = *reference.get_or_insert(scaled);
+        assert!((old - scaled).abs() < 1e-7 * old, "{old} {m}");
+        let probe = s.execute("solve.static.iga", &json!({"step":"Combined","spacing":30.*scale,"at":[m["at"]]})).unwrap();
+        let at = magnitude(&probe["points"][0]["displacement"]);
+        assert!((travel - at).abs() < 1e-6 * travel, "{probe}");
+    }
+}
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn iga_native_round_wall_pullback_keeps_probes_out_of_the_void() {
+    // Surface tessellation, on-surface requests and a near miss inside
+    // the void go through a single one-off command with ordinary settings.
+    let input: Value = serde_json::from_str(include_str!("../../tests/data/x_percage_horizontal_bord_R1.json")).unwrap();
+    let (_dir, mut s) = design(input["script"]["commands"].clone());
+    native_load_step(&mut s, "Body1", "F1:-z", "F1:-y");
+    s.execute("model.step.edit", &json!({"name":"Combined","loads":["PX"],"boundary_conditions":["HoldX"]})).unwrap();
+    let mut at = vec![];
+    for k in 0..32 {
+        let a = std::f64::consts::TAU * (k as f64 + 0.1) / 32.;
+        for r in [6., 5.999] {
+            at.push([30. + r * a.cos(), 26., 15. + r * a.sin()]);
+        }
+    }
+    let r = s.execute("solve.static.iga", &json!({"step":"Combined","spacing":30.,"at":at})).unwrap();
+    assert_eq!(r["surface_readings"]["with_stress"], r["samples"]);
+    assert_eq!(r["surface_readings"]["unresolved"], 0);
+    assert_eq!(r["surface_readings"]["displacement_only"], 0);
+    let readings = r["points"].as_array().unwrap();
+    assert_eq!(readings.len(), at.len());
+    let (pairs, leftover) = readings.as_chunks::<2>();
+    assert!(leftover.is_empty());
+    for pair in pairs {
+        assert!(pair[0]["displacement"].is_array() && pair[0]["stress"].is_array(), "{pair:?}");
+        assert!(pair[1]["displacement"].is_null() && pair[1]["stress"].is_null(), "{pair:?}");
+    }
+}
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn iga_native_tangent_wall_covers_display_without_extending_the_solid() {
+    // All four transitions are loaded. The tessellated design contains
+    // chord samples on the void side near the lower tangent of the arc.
+    let input: Value = serde_json::from_str(include_str!("../../tests/data/poche_et_trou_R1.json")).unwrap();
+    let (_dir, mut s) = design(input["script"]["commands"].clone());
+    native_load_step(&mut s, "Body1", "F1:-z", "F1:-y");
+    let mut loads = vec![];
+    for (i, side) in ["+x", "+y", "-x", "-y"].into_iter().enumerate() {
+        let face = format!("F4:blend(F2:{side}|F2:-z)");
+        let set = format!("Transition{i}");
+        let load = format!("Pressure{i}");
+        s.execute("model.set.create", &json!({"name":set,"geometry":[{"body":"Body1","face":face}]})).unwrap();
+        s.execute("model.load.create", &json!({"name":load,"type":"pressure","set":set,"magnitude":1. + i as f64 / 32.})).unwrap();
+        loads.push(load);
+    }
+    s.execute("model.step.edit", &json!({"name":"Combined","loads":loads,"boundary_conditions":["HoldX"]})).unwrap();
+    // Independently project a reported chord sample onto the unit cylinder.
+    let chord = [59.05338683577013_f64, 20., 4.002858324251071];
+    let (a, b) = (chord[0] - 59., chord[2] - 5.);
+    let r = a.hypot(b);
+    assert!(r < 1.);
+    let on = [59. + a / r, chord[1], 5. + b / r];
+    let answer = s.execute("solve.static.iga", &json!({"step":"Combined","spacing":30.,"at":[on,chord]})).unwrap();
+    let counts = &answer["surface_readings"];
+    assert_eq!(counts["unresolved"], 0);
+    assert_eq!(counts["with_stress"], answer["samples"]);
+    let points = &answer["points"];
+    assert!(points[0]["displacement"].is_array() && points[0]["stress"].is_array());
+    assert_eq!(points.as_array().unwrap().len(), 2);
+    assert!(points[1]["displacement"].is_null() && points[1]["stress"].is_null());
 }

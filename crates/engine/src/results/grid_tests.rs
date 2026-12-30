@@ -167,9 +167,9 @@ fn a_grid_result_is_probed_at_its_points() {
     assert_eq!((r["nodes"][0]["face"].as_str(), r["nodes"][0]["xyz"].clone()), (Some("Side"), json!([0.0, 1.0, 0.0])), "{r}");
     for (params, says) in [
         (json!({"step": "Pull", "nodes": [7]}), "7 is no point its result is sampled at"),
-        (json!({"step": "Pull", "set": "all"}), "solved on a grid, with no mesh"),
-        (json!({"step": "Pull", "elements": [1]}), "solved on a grid, with no mesh"),
-        (json!({"step": "Pull", "nodes": [GRID_LABELS], "set": "all"}), "solved on a grid, with no mesh"),
+        (json!({"step": "Pull", "set": "all"}), "solved on a grid (solve.static.grid), with no mesh"),
+        (json!({"step": "Pull", "elements": [1]}), "solved on a grid (solve.static.grid), with no mesh"),
+        (json!({"step": "Pull", "nodes": [GRID_LABELS], "set": "all"}), "solved on a grid (solve.static.grid), with no mesh"),
     ] {
         let e = s.execute("solve.probe", &params).unwrap_err().to_string();
         assert!(e.contains(says), "{params}: {e}");

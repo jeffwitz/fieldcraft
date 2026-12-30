@@ -8,6 +8,10 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Compatibility for existing build scripts. Named finishes are always enabled.
+edge-layers = []
+
 [dependencies]
 fieldcraft-model = { workspace = true }
 fieldcraft-fem = { workspace = true }

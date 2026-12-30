@@ -1952,6 +1952,10 @@ pub enum Grading {
     /// Opt in to tensor parents even on a sharp design. Preserve older steps.
     NativeUniform,
     NativeClamps,
+    /// Grade restraint perimeters and shoulders at partial contacts.
+    NativeEdges,
+    /// Keep support breaks and grade the perimeter of each loaded sheet.
+    NativeLoads,
 }
 
 impl StaticMethod {

@@ -124,7 +124,21 @@ pub fn mode_value(buckling: bool, eigenvalue: f64, frequency: f64, units: &field
     if buckling { format!("λ = {}", number(eigenvalue)) } else { frequency_text(frequency, units) }
 }
 
+/// The grid stores labels for picking and CSV export. A native surface
+/// sample has no corresponding FE node or individual spline coefficient.
+pub(crate) fn probe_name(plot: Option<&Plot>, label: u32) -> String {
+    if plot.is_some_and(|p| p.iga_position(label).is_some()) { "Surface sample".into() } else { format!("Node {label}") }
+}
+
 impl Plot {
+    /// Coordinates on the undeformed sampling surface in SI units.
+    /// The rendered mesh can have arbitrary display amplification.
+    pub(crate) fn iga_position(&self, label: u32) -> Option<Vec3> {
+        let grid = self.result.grid().filter(|s| s.iga)?;
+        grid.index(label)?;
+        grid.display.node_position(label)
+    }
+
     /// A frequency or buckling step's mode shown, and its frequency (Hz) or load factor.
     pub fn mode(&self) -> Option<(usize, String)> {
         match self.result.kind() {
