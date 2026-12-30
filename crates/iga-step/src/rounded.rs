@@ -14,6 +14,9 @@ use solidcraft_trivariate::{
 
 const ORDER: usize = 8;
 const CLAMP_DEPTH: usize = 3;
+// Insert a midpoint and a quarter point towards each loaded edge.
+// The rest of the grid still follows the chosen spacing.
+const LOAD_DEPTH: usize = 2;
 
 pub(super) struct Solution {
     geometry: Geometry,
@@ -156,7 +159,7 @@ fn parent_operations(history: &str, resolve: Grading) -> Result<Option<(Json, Op
     if let Some((source, edit)) = FloorRound::split(&raw).map_err(refused)? {
         return Ok(Some((source, Some(edit))));
     }
-    if !matches!(resolve, Grading::NativeUniform | Grading::NativeClamps | Grading::NativeEdges)
+    if !matches!(resolve, Grading::NativeUniform | Grading::NativeClamps | Grading::NativeEdges | Grading::NativeLoads)
         && matches!(ColumnFrame::align(&raw), Ok((frame, _)) if frame == ColumnFrame::default())
     {
         return Ok(None);
@@ -166,12 +169,14 @@ fn parent_operations(history: &str, resolve: Grading) -> Result<Option<(Json, Op
     Ok(Some((raw, None)))
 }
 
-fn native_grading(resolve: Grading) -> Result<(usize, bool)> {
+fn native_grading(resolve: Grading) -> Result<(usize, parents::Grading)> {
+    let supports = |shoulders| parents::Grading::Supports { shoulders };
     match resolve {
-        Grading::Uniform | Grading::NativeUniform => Ok((0, false)),
-        Grading::Clamps | Grading::NativeClamps => Ok((CLAMP_DEPTH, false)),
-        Grading::NativeEdges => Ok((CLAMP_DEPTH, true)),
-        _ => Err(refused("choose uniform, clamps or native_edges for native volumes")),
+        Grading::Uniform | Grading::NativeUniform => Ok((0, supports(false))),
+        Grading::Clamps | Grading::NativeClamps => Ok((CLAMP_DEPTH, supports(false))),
+        Grading::NativeEdges => Ok((CLAMP_DEPTH, supports(true))),
+        Grading::NativeLoads => Ok((LOAD_DEPTH, parents::Grading::SurfaceLoads)),
+        _ => Err(refused("choose uniform, clamps, native_edges or native_loads for native volumes")),
     }
 }
 
@@ -304,7 +309,7 @@ pub(super) fn try_solve(p: &Problem) -> Result<Option<Solved>> {
         return Ok(None);
     };
     check_supports(p.supports)?;
-    let (depth, shoulders) = native_grading(p.resolve)?;
+    let (depth, target) = native_grading(p.resolve)?;
     let tags = p.supports.iter().map(|bc| bc.face).chain(p.loads.iter().flatten().filter_map(verify::face)).collect();
     let (mut body, route, bound) = construct(p, source, edit, &tags)?;
     let mut geometry = Geometry::new(&body, ORDER).map_err(|e| refused(e.to_string()))?;
@@ -322,7 +327,7 @@ pub(super) fn try_solve(p: &Problem) -> Result<Option<Solved>> {
     };
     let problem = study(p, &groups, depth)?;
     let values: Vec<_> = p.supports.iter().map(|bc| std::array::from_fn(|i| bc.fixed[i].then_some(bc.value[i] / MM))).collect();
-    let field = parents::solve_graded(&body, &problem, &values, shoulders).map_err(|e| refused(e.to_string()))?;
+    let field = parents::solve_targeted(&body, &problem, &values, target).map_err(|e| refused(e.to_string()))?;
     check_integrals(&problem, &geometry, &field)?;
     let bindings = transfer::bind(p, &geometry, &field, groups)?;
     let peak = field.exterior_displacement().map_err(|e| refused(e.to_string()))?;

@@ -238,6 +238,9 @@ pub fn check_selections(part: &Part, supports: &[Support], loads: &[Vec<Load>], 
         rounded::check_supports(supports)?;
     }
     let loaded: BTreeSet<_> = loads.iter().flatten().filter_map(verify::face).collect();
+    if resolve == Grading::NativeLoads && loaded.is_empty() {
+        return Err(refused("Refining loaded face edges requires a pressure, traction or force. Choose Uniform for gravity alone"));
+    }
     let mut upper = false;
     for face in loaded.iter().copied().chain(supports.iter().map(|s| s.face)) {
         owner(part, face)?;

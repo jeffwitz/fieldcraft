@@ -1954,6 +1954,8 @@ pub enum Grading {
     NativeClamps,
     /// Grade restraint perimeters and shoulders at partial contacts.
     NativeEdges,
+    /// Keep support breaks and grade the perimeter of each loaded sheet.
+    NativeLoads,
 }
 
 impl StaticMethod {

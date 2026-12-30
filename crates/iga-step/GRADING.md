@@ -123,3 +123,23 @@ exercise a mixed miter, opposite round ends and consecutive operations on
 one floor and on different recesses. All use ordinary face selections.
 The previous R1 regression tracks the corrected standalone solver.
 No peak-stress or mesh-convergence criterion is inferred.
+
+### Refining a loaded face
+
+In the static step or **Mesh → IGA**, choose **Native volumes · loaded
+face edges** (`native_loads`) and enter a spacing. Two successive
+bisections of the adjacent spans concentrate knots at the load boundary
+and on volumes touching that boundary. The support still uses its full
+prescribed region, including any required spline breaks. This setting
+does not add the separate support grading. Uniform remains the default.
+
+Use this setting when a pressure, traction or distributed force ends on
+a small part of the surface. The rest of the model may still need a
+smaller spacing. It can cost more than reducing the spacing on a model
+with many loaded faces. Compare two spacings and check the resultant
+and the stored energy. A point stress at a load discontinuity may
+remain sensitive to resolution.
+
+At least one surface load is required. Gravity can accompany it. For
+gravity alone use the uniform or support options. Use this fork to
+reopen a study saved with this additional grading choice.

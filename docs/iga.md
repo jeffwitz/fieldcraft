@@ -1,7 +1,7 @@
 # Static analysis on spline volumes
 
 Experimental fork of FieldCraft 0.11.0 at e0652cf. The IGA adapter lives in the personal fork. The spline solver stays in
-[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/30d309002ea6cbac399e8e32fbbbc6d9ff45e8f7/tools/column-elasticity).
+[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/70cfb29a8531a78fd2f847eaf475e15bb7b2247b/tools/column-elasticity).
 
 ## Build in a fresh directory
 
@@ -17,8 +17,10 @@ cd fieldcraft
 
 ## Native volumes with several supports and loads
 
-Choose **Native volumes · uniform**, **Native volumes · clamp edges** or **Native volumes · clamp edges and shoulders**
-(`native_uniform`, `native_clamps`, `native_edges`). The last option adds knots
+Choose **Native volumes · uniform**, **Native volumes · clamp edges** or
+**Native volumes · clamp edges and shoulders** (`native_uniform`,
+`native_clamps`, `native_edges`). The additional **Native volumes · loaded face edges**
+choice is described [below](#refining-a-loaded-face). `native_edges` adds knots
 at shoulders where an interface ends within a continuing face. Automatic cuts
 inside one prescribed Cartesian plane do not require edge grading. For a terminal
 edge treatment, a nonvertical tool or several tool directions,
@@ -296,7 +298,7 @@ the trivariate body against its B-rep and resolve the selected faces.
 ### Sending updates from SolidCraft
 
 Start the paired launcher from the kernel's
-[design handoff](https://github.com/jeffwitz/SolidCraftTrivariate/blob/30d309002ea6cbac399e8e32fbbbc6d9ff45e8f7/docs/capabilities/fieldcraft-handoff.md).
+[design handoff](https://github.com/jeffwitz/SolidCraftTrivariate/blob/70cfb29a8531a78fd2f847eaf475e15bb7b2247b/docs/capabilities/fieldcraft-handoff.md).
 In **Model** choose **FieldCraft** to open the first study. Define its
 conditions in FieldCraft using the normal face sets. After editing a
 dimension in SolidCraft, send the design again. The same window opens
@@ -402,3 +404,23 @@ Stress is still sampled. At an isolated singular vertex a displacement
 can be defined even when a stress probe has no value. A high stress near a
 sharp edge or the boundary of a clamp calls for probes at fixed physical
 distances and a refinement study.
+
+### Refining a loaded face
+
+In the static step or **Mesh → IGA**, choose **Native volumes · loaded
+face edges** (`native_loads`) and enter a spacing. Two successive
+bisections of the adjacent spans concentrate knots at the load boundary
+and on volumes touching that boundary. The support still uses its full
+prescribed region, including any required spline breaks. This setting
+does not add the separate support grading. Uniform remains the default.
+
+Use this setting when a pressure, traction or distributed force ends on
+a small part of the surface. The rest of the model may still need a
+smaller spacing. It can cost more than reducing the spacing on a model
+with many loaded faces. Compare two spacings and check the resultant
+and the stored energy. A point stress at a load discontinuity may
+remain sensitive to resolution.
+
+At least one surface load is required. Gravity can accompany it. For
+gravity alone use the uniform or support options. Use this fork to
+reopen a study saved with this additional grading choice.

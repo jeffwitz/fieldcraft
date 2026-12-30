@@ -2080,6 +2080,7 @@ const IGA_GRADING: &[(&str, &str)] = &[
     ("native_uniform", "Native volumes · uniform"),
     ("native_clamps", "Native volumes · clamp edges"),
     ("native_edges", "Native volumes · clamp edges and shoulders"),
+    ("native_loads", "Native volumes · loaded face edges"),
 ];
 
 const STEP_METHOD: Field = variants(
@@ -2102,7 +2103,7 @@ const STEP_METHOD: Field = variants(
                 above_zero("spacing", "Knot spacing", D::Length).hint("automatic").help("Spacing inside each volume."),
                 choice("resolve", "Grading", IGA_GRADING)
                     .def("\"uniform\"")
-                    .help("Add knots at loaded shoulders, fully fixed boundaries or inside corners."),
+                    .help("Add knots near supports or inside corners. Use loaded face edges for local pressure, traction or force."),
             ],
         ),
     ],
@@ -4181,10 +4182,10 @@ pub const MESH_IGA: &[Field] = &[
         .help("Use at least cubic IGA. Higher degrees remain local to the volumes that need them. Solve builds the spans on the original geometry.")
         .req(),
     above_zero("spacing", "Knot spacing", D::Length)
-        .help("Target size of a cubic spline span. Smaller values add spans. Blank uses 1/24 of the body diagonal. FEM seeds are independent.")
+        .help("Target size of a spline span. Smaller values add spans. Blank uses 1/24 of the body diagonal. FEM seeds are independent.")
         .hint("automatic"),
     choice("resolve", "Grading", IGA_GRADING)
-        .help("Use clamp edges on fully fixed faces, re-entrant edges at inside corners, or both. Loaded steps require horizontal pressure.")
+        .help("Refine twice near surface loads with the native loaded face option. For loaded steps select an upper face.")
         .def(r#""uniform""#),
 ];
 pub const SOLVE_STATIC_IGA: &[Field] = &[
@@ -4193,7 +4194,9 @@ pub const SOLVE_STATIC_IGA: &[Field] = &[
     above_zero("spacing", "Knot spacing", D::Length)
         .help("The spacing of the spline knots inside each volume. Smaller spacings resolve more and cost more.")
         .hint("automatic"),
-    choice("resolve", "Grading", IGA_GRADING).help("Grade near fixed faces or inside corners. Loaded steps require an upper cap.").def("\"uniform\""),
+    choice("resolve", "Grading", IGA_GRADING)
+        .help("Grade near supports, inside corners or surface loads. For loaded steps select an upper cap.")
+        .def("\"uniform\""),
     above_zero("tolerance", "Chordal tolerance", D::Length)
         .help("How far the triangles the result is drawn on may lie from the body's curved faces.")
         .hint("automatic"),

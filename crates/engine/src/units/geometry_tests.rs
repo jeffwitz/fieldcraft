@@ -532,6 +532,43 @@ fn iga_native_load_sets_and_activation() {
 }
 
 #[test]
+fn iga_native_surface_load_edges_persist_and_balance() {
+    let (dir, mut s) = block(MM);
+    native_load_step(&mut s, "Block", "F1:-x", "F1:-y");
+    let coarse = s.execute("solve.run", &json!({})).unwrap();
+    let earlier = &coarse["steps"][0]["summary"];
+    s.execute("mesh.iga", &json!({"step":"Combined","spacing":30,"resolve":"native_loads"})).unwrap();
+    let path = dir.path().join("loaded.fc");
+    s.execute("file.save_as", &json!({"path":path,"geometry":"embed"})).unwrap();
+
+    let mut study = Session::default();
+    study.execute("file.open", &json!({"path":path})).unwrap();
+    let check = study.execute("model.check", &json!({})).unwrap();
+    assert_eq!(check["ready"], true, "{check}");
+    let result = study.execute("solve.run", &json!({})).unwrap();
+    let r = &result["steps"][0]["summary"];
+    assert_eq!(r["resolve"], "native_loads");
+    assert_eq!(r["volume_solver"], "parents");
+    assert!(r["knot_spans"].as_u64().unwrap() > earlier["knot_spans"].as_u64().unwrap());
+    assert!(r["strain_energy"].as_f64().unwrap() > earlier["strain_energy"].as_f64().unwrap());
+    let weight = -9810. * 2.7e-9 * 101.6 * 50.8 * 25.4;
+    for (i, force) in [13. - 50.8 * 25.4, 17. - 0.25 * 101.6 * 25.4, 29. + weight].into_iter().enumerate() {
+        assert!((r["applied_total"][i].as_f64().unwrap() - force).abs() < 1e-6);
+        assert!((r["reaction_total"][i].as_f64().unwrap() + force).abs() < 1e-6);
+    }
+
+    study.execute("model.step.edit", &json!({"name":"Combined","loads":["Weight"]})).unwrap();
+    let before = json!(study.model.steps());
+    let n = study.journal.len();
+    let check = study.execute("model.check", &json!({})).unwrap();
+    assert_eq!(check["ready"], false, "{check}");
+    let error = study.execute("solve.run", &json!({})).unwrap_err();
+    assert!(error.to_string().contains("gravity alone"), "{error}");
+    assert_eq!(before, json!(study.model.steps()));
+    assert_eq!(n, study.journal.len());
+}
+
+#[test]
 fn iga_native_load_set_refusals() {
     let (_dir, mut s) = block(MM);
     native_load_step(&mut s, "Block", "F1:-x", "F1:-y");
