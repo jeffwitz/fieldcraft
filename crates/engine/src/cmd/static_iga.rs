@@ -234,7 +234,12 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
         tolerance,
         at: &at,
     })?;
-    if let Some(message) = solved.contacts.warning() {
+    if solved.construction == "column_transition" {
+        warnings.push(format!(
+            "Experimental height transition. Adjusted {} profile endpoints. Check contact_bound_mm2 and compare material with the original drawing before interpreting results.",
+            solved.contacts.count
+        ));
+    } else if let Some(message) = solved.contacts.warning() {
         warnings.push(message);
     }
     if solved.profile_bound_mm.is_some() {

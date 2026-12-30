@@ -190,8 +190,9 @@ impl NativeField {
         self.0.read(x, f64::EPSILON.sqrt() * self.spacing_mm()).map(|(_, value)| value)
     }
 }
-/// Only displaced Boolean intersections. Count and bound exclude input
-/// arc reconciliation and any subsequent analysis or meshing error.
+/// Displaced Boolean intersections, or moved polygon endpoints for
+/// column_transition. The two sources of motion never combine.
+/// The figures exclude arc repair and any analysis or meshing error.
 #[derive(Default)]
 pub struct ContactBounds {
     pub count: usize,

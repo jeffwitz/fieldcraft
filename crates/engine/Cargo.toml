@@ -11,6 +11,7 @@ workspace = true
 [features]
 # Compatibility for existing build scripts. Named finishes are always enabled.
 edge-layers = ["fieldcraft-iga-step/edge-layers"]
+review-height-steps = ["fieldcraft-iga-step/review-height-steps"]
 
 [dependencies]
 fieldcraft-model = { workspace = true }
