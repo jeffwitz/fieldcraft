@@ -1706,3 +1706,5 @@ fn only_the_visible_line_arc_contacts_reach_the_native_pressure_summary() {
     assert!((r["reaction_total"][2].as_f64().unwrap() / area - 1.).abs() < 1e-6);
     assert!(r["strain_energy"].as_f64().unwrap() > 0.);
 }
+
+mod height_steps;

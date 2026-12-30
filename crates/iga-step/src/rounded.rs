@@ -405,7 +405,24 @@ fn construct(
     match plan {
         Construction::Spatial(part) => Ok((part.into_analysis_body().map_err(refused)?, route, bound, crate::ContactBounds::default())),
         Construction::Columns { source, frame, finish } => {
-            let (volumes, records) = Volumes::build_traced(&source.to_string()).map_err(refused)?;
+            let (volumes, records) = match Volumes::build_traced(&source.to_string()) {
+                Ok(pair) => pair,
+                // Neither a face mismatch nor an analysis failure may trigger
+                // another construction. Restrict this trial to sharp input.
+                #[cfg(feature = "review-height-steps")]
+                Err(primary) if finish.is_none() && bound.is_none() => {
+                    let review = solidcraft_trivariate::section_patches::columns::tangent_review(&source)
+                        .map_err(|detail| refused(format!("{primary}. Height review: {detail}")))?;
+                    let bounds =
+                        crate::ContactBounds { count: review.changes.len(), max_mm2: review.maximum_movement_squared().map(|v| v.to_string()) };
+                    let mut body = review.body;
+                    frame.restore(&mut body);
+                    // The caller must compute geometry, resolve the selected
+                    // windows against the restored body and check the loads.
+                    return Ok((body, "column_transition", None, bounds));
+                }
+                Err(primary) => return Err(refused(primary)),
+            };
             let placed =
                 volumes.place(frame, finish.as_ref(), |v| hex::seams::in_frame(frame, v, p.part, Some(tags), p.tolerance)).map_err(refused)?;
             let construction = match placed.route {

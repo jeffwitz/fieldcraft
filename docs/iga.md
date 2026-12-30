@@ -1,7 +1,7 @@
 # Static analysis on spline volumes
 
 Experimental fork of FieldCraft 0.11.0 at e0652cf. The IGA adapter lives in the personal fork. The spline solver stays in
-[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/2098fd0c94568d614c6f4496de314cdf64f0d7bd/tools/column-elasticity).
+[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/6b5c655bdbd3dd588a79252e04fa79d949bcd845/tools/column-elasticity).
 
 ## Build in a fresh directory
 
@@ -257,6 +257,41 @@ individual distance checks against host triangles. A control hull is used
 only to guide the search. An exhausted refinement budget is a refusal.
 This is a numerical host consistency check.
 
+### Review a sharp change in section at tangency
+
+The normal build keeps its original construction limits. For a separate
+engineering review, use this invocation in place of the ordinary build
+command above.
+
+```sh
+./scripts/build-iga.sh --release --features fieldcraft-engine/review-height-steps
+cargo test --locked --release -p fieldcraft-engine --lib height_steps --features fieldcraft-engine/review-height-steps -- --include-ignored --test-threads=1
+cargo test --locked --release -p fieldcraft-engine --lib height_steps -- --include-ignored --test-threads=1
+```
+
+Open the editable design, select faces by name and choose **Native
+volumes · uniform**. This option is restricted to the native parent
+solver. The build tries the additional construction only after the
+ordinary column builder declines sharp geometry with no prior arc
+repair. A failed geometry check, face selection or analysis cannot
+trigger this retry. No change applies to Hex20 or STEP input.
+
+For `construction = column_transition`, read the warning before
+interpreting the result. The contact count and squared bound now refer
+to movements of section endpoints. They do not measure error in stress.
+A rational tangency can need no movement and still have isolated
+singular vertices. Inspect `singular_span_vertices` and the range of
+integration orders. The solver cannot return stress at those vertices.
+Check both directions of material agreement independently, including
+the recorded endpoint changes. Matching the host volume, bounds and
+sampled surface alone cannot prove containment or injectivity.
+
+These tests check named annular pressure surfaces, resultant loads and
+reactions. They do not establish local stress accuracy. A saved study
+retains its design and settings. Reopening it and running Solve needs
+a compatible build. The optional switch is not stored in the document.
+See the [kernel construction and independent checks](https://github.com/jeffwitz/SolidCraftTrivariate/blob/6b5c655bdbd3dd588a79252e04fa79d949bcd845/docs/capabilities/solidcraft-column-timeline.md).
+
 ### Bounded line and circle intersections
 
 The native parent solver and the Hex20 command also report
@@ -360,7 +395,7 @@ the trivariate body against its B-rep and resolve the selected faces.
 ### Sending updates from SolidCraft
 
 Start the paired launcher from the kernel's
-[design handoff](https://github.com/jeffwitz/SolidCraftTrivariate/blob/2098fd0c94568d614c6f4496de314cdf64f0d7bd/docs/capabilities/fieldcraft-handoff.md).
+[design handoff](https://github.com/jeffwitz/SolidCraftTrivariate/blob/6b5c655bdbd3dd588a79252e04fa79d949bcd845/docs/capabilities/fieldcraft-handoff.md).
 In **Model** choose **FieldCraft** to open the first study. Define its
 conditions in FieldCraft using the normal face sets. After editing a
 dimension in SolidCraft, send the design again. The same window opens

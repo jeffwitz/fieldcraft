@@ -11,6 +11,8 @@ workspace = true
 [features]
 # Compatibility for existing build scripts. Named finishes are always enabled.
 edge-layers = []
+# Explicit review of sharp profiles ending on a stepped surface.
+review-height-steps = []
 
 [dependencies]
 fieldcraft-model = { workspace = true }
