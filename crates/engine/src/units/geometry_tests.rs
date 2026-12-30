@@ -1608,3 +1608,27 @@ fn iga_pressure_on_the_new_face_of_a_finished_bevel() {
         assert!(map["faces"][0]["spans"].as_u64().unwrap() > 0);
     }
 }
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn iga_named_stock_survives_two_chamfers() {
+    // Use the ordinary design commands so the editor records the requested name.
+    let (_dir, mut s) = design(json!([
+        {"command":"solid.box","params":{"length":"80","width":"50","height":"10","corner":[0,0,0],"operation":"new","name":"F1","body_name":"Carrier"}},
+        {"command":"solid.box","params":{"length":"40","width":"20","height":"6","corner":[20,15,4],"operation":"cut","name":"F2"}},
+        {"command":"solid.chamfer","params":{"distance":"4 mm","edges":[[20,15,7],[60,15,7],[20,35,7],[60,35,7]]}},
+        {"command":"solid.chamfer","params":{"edges":[[40,15,4]],"distance":"1 mm"}}
+    ]));
+    native_load_step(&mut s, "Carrier", "F1:-z", "F1:-y");
+    s.execute("model.step.edit", &json!({"name":"Combined","loads":["PX"],"boundary_conditions":["HoldX"]})).unwrap();
+    s.execute("mesh.iga", &json!({"step":"Combined","spacing":30})).unwrap();
+    let reply = s.execute("solve.run", &json!({})).unwrap();
+    let result = &reply["steps"][0]["summary"];
+    // The second profile restores a strip and one triangle at each end.
+    let volume = 80. * 50. * 10. - (40. * 20. - 4. * 8.) * 6. + 32. / 2. + 1. / 3.;
+    assert_eq!(result["construction"], "edge_layers");
+    assert_eq!(result["volume_solver"], "parents");
+    assert!((result["volume"].as_f64().unwrap() - volume).abs() < 1e-4);
+    assert!((result["reaction_total"][0].as_f64().unwrap() - 500.).abs() < 1e-5);
+    assert!(result["strain_energy"].as_f64().unwrap() > 0.);
+}
