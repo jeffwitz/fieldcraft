@@ -450,6 +450,11 @@ reopen a study saved with this additional grading choice.
 ### Boundary readings
 
 The display samples the tessellated design with its own chord envelope.
+The IGA legend gives locations on that undeformed surface in the current
+display units. Click a maximum or minimum to open its surface sample.
+Amplifying displacement moves the marker and leaves the reference
+coordinates unchanged. The internal label still identifies the row
+for export. It has no meaning as a spline knot or a control point.
 When an inverse step hits a span limit, the solver can retry on
 the limiting face or edge in physical space. It checks the recovered
 point against the rational volume using the same allowed distance.
@@ -459,7 +464,9 @@ triangle runs across it. The reply reports `surface_readings` with
 `with_stress`, `displacement_only` and `unresolved` counts. Their sum
 is `samples`. An inverse miss leaves the sample blank and raises a warning.
 At a declared isolated zero, displacement has a value but stress and
-von Mises are undefined. The same rule applies to point requests and
+von Mises are undefined. The probe explicitly marks the stress as
+undefined. A missing displacement instead gives an unavailable
+result. The same rule applies to point requests and
 paths through that location. The face map keeps its native parameter
 windows regardless of the diagnostic triangles.
 
