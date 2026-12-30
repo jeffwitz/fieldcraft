@@ -116,7 +116,7 @@ pub struct TracePage<'a> {
 
 impl NativeField {
     pub fn face_bindings(&self) -> Option<&[Binding]> {
-        match &*self.0 {
+        match &self.0 {
             Live::Parents(f) => Some(&f.bindings),
             Live::Columns(_) => None,
         }
@@ -124,7 +124,7 @@ impl NativeField {
 
     /// Address a selected window without collecting any basis coefficients.
     pub fn trace_window(&self, region: usize) -> Option<TraceWindow<'_>> {
-        let Live::Parents(f) = &*self.0 else { return None };
+        let Live::Parents(f) = &self.0 else { return None };
         let t = f.field.boundary.traces.get(&region)?;
         Some(TraceWindow {
             parent: t.parent,
@@ -139,7 +139,7 @@ impl NativeField {
     /// The span page and control page share an offset and independent lengths.
     pub fn trace_page(&self, region: usize, offset: usize) -> Option<TracePage<'_>> {
         const PAGE: usize = 128;
-        let Live::Parents(f) = &*self.0 else { return None };
+        let Live::Parents(f) = &self.0 else { return None };
         let m = &f.field.boundary;
         let t = m.traces.get(&region)?;
         let size = t.spans.len().max(t.controls.len());

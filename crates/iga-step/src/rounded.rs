@@ -354,7 +354,7 @@ pub(super) fn try_solve(p: &Problem, automatic: bool) -> Result<Option<Solved>> 
         field.applied,
         field.reaction,
         reactions,
-        Live::Parents(Solution { geometry, field, bindings, travel, spacing }),
+        Live::Parents(Arc::new(Solution { geometry, field, bindings, travel, spacing })),
     )?;
     result.construction = route;
     result.profile_bound_mm = bound;

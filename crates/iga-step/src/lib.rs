@@ -9,6 +9,7 @@ mod transfer;
 pub use transfer::{Binding, Coefficient, TracePage, TraceWindow};
 mod verify;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use column_elasticity::host::{Cap, Conditions, Exposed, Field, Surface, Volumes};
 use fieldcraft_fcm::{Load, Material, Support};
@@ -55,10 +56,14 @@ pub struct Problem<'a> {
 /// Immutable live solution shared with the host for reference-coordinate probes.
 /// Identity matters for stale plots. No stiffness matrix or factorisation is kept.
 #[derive(Clone)]
-pub struct NativeField(std::sync::Arc<Live>);
+pub struct NativeField(Live);
+
+// Share the selected payload in one allocation of its own size. Live
+// probes clone only the tagged handle and retain its solve identity.
+#[derive(Clone)]
 enum Live {
-    Columns(Field),
-    Parents(rounded::Solution),
+    Columns(Arc<Field>),
+    Parents(Arc<rounded::Solution>),
 }
 type LocalReading = (usize, column_elasticity::host::Read);
 impl Live {
@@ -86,7 +91,7 @@ impl std::fmt::Debug for NativeField {
         f.debug_struct("NativeField")
             .field(
                 "unknowns",
-                &match &*self.0 {
+                &match &self.0 {
                     Live::Columns(f) => f.unknowns(),
                     Live::Parents(f) => f.field.free,
                 },
@@ -96,7 +101,11 @@ impl std::fmt::Debug for NativeField {
 }
 impl PartialEq for NativeField {
     fn eq(&self, other: &Self) -> bool {
-        std::sync::Arc::ptr_eq(&self.0, &other.0)
+        match (&self.0, &other.0) {
+            (Live::Columns(a), Live::Columns(b)) => Arc::ptr_eq(a, b),
+            (Live::Parents(a), Live::Parents(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
     }
 }
 /// Largest displacement norm found on the native exterior, in SI.
@@ -120,7 +129,7 @@ pub struct SurfaceTravel {
 impl NativeField {
     /// Independent of the triangles used for the colour plot.
     pub fn exterior_travel(&self) -> Option<SurfaceTravel> {
-        match &*self.0 {
+        match &self.0 {
             Live::Parents(f) => Some(f.travel),
             Live::Columns(_) => None,
         }
@@ -128,7 +137,7 @@ impl NativeField {
 
     /// Distinguish the volume solver from the reference column discretization.
     pub fn parent_vertices(&self) -> Option<&[(usize, [f64; 3])]> {
-        match &*self.0 {
+        match &self.0 {
             Live::Columns(_) => None,
             Live::Parents(f) => Some(&f.field.singular_vertices),
         }
@@ -140,14 +149,14 @@ impl NativeField {
         fn bounds(values: impl Iterator<Item = usize>) -> [usize; 2] {
             values.fold([usize::MAX, 0], |[a, b], v| [a.min(v), b.max(v)])
         }
-        let Live::Parents(f) = &*self.0 else {
+        let Live::Parents(f) = &self.0 else {
             return None;
         };
         Some((bounds(f.field.degrees().iter().flatten().copied()), bounds(f.field.quadrature_orders().iter().copied())))
     }
 
     fn spacing_mm(&self) -> f64 {
-        match &*self.0 {
+        match &self.0 {
             Live::Columns(f) => f.spacing(),
             Live::Parents(f) => f.spacing,
         }
@@ -162,7 +171,7 @@ impl NativeField {
     /// Only at an isolated map zero, retain the displacement without
     /// reporting a stress from the last nonsingular inverse iterate.
     pub fn isolated_displacement(&self, x: [f64; 3]) -> Option<[f64; 3]> {
-        let Live::Parents(f) = &*self.0 else {
+        let Live::Parents(f) = &self.0 else {
             return None;
         };
         let reach = f64::EPSILON.sqrt() * self.spacing_mm();
@@ -390,7 +399,7 @@ fn solve_sized(problem: &Problem, automatic: bool) -> Result<Solved> {
         applied,
         reaction_total,
         reactions,
-        Live::Columns(field),
+        Live::Columns(Arc::new(field)),
     )
 }
 
@@ -407,7 +416,7 @@ fn finish(
     reactions: BTreeMap<u32, [f64; 3]>,
     live: Live,
 ) -> Result<Solved> {
-    let native = NativeField(std::sync::Arc::new(live));
+    let native = NativeField(live);
     let reach = (4.0 * problem.tolerance / MM).max(1e-6);
     // The guard for extra stress-driven splits keeps its existing
     // physical scale, independently of the order-driven target.

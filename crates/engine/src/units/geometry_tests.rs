@@ -662,6 +662,10 @@ fn iga_native_face_map_tracks_analysis_and_rejects_stale_or_foreign_slots() {
     let step = json!({"step":"Combined"});
     assert!(s.execute("results.iga.faces", &step).is_err());
     let solve = s.execute("solve.run", &json!({})).unwrap();
+    let initial = s.result("Combined").unwrap().grid().unwrap().native.clone().unwrap();
+    // Copies of a live field share an identity. A new solve must get its own,
+    // even when a face name survives the change of knot spacing.
+    assert_eq!(s.result("Combined").unwrap().grid().unwrap().native.as_ref(), Some(&initial));
     let map = s.execute("results.iga.faces", &step).unwrap();
     assert_eq!(map["faces"], solve["steps"][0]["summary"]["face_map"]);
     let faces = map["faces"].as_array().unwrap();
@@ -691,6 +695,7 @@ fn iga_native_face_map_tracks_analysis_and_rejects_stale_or_foreign_slots() {
     s.execute("mesh.iga", &json!({"step":"Combined","spacing":18,"resolve":"native_uniform"})).unwrap();
     assert!(s.execute("results.iga.faces", &step).is_err());
     s.execute("solve.run", &json!({})).unwrap();
+    assert_ne!(s.result("Combined").unwrap().grid().unwrap().native.as_ref(), Some(&initial));
     let updated = s.execute("results.iga.faces", &json!({"step":"Combined","face":"F1:+x"})).unwrap();
     assert_eq!(updated["faces"][0]["spans"], 6);
     assert_eq!(updated["faces"][0]["controls"], 30);
