@@ -253,9 +253,27 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
     if solved.sampled.stopped.is_some() {
         warnings.push("Surface sampling reached its limit. Use a path through the native field to check local peaks.".into());
     }
-    let unread = solved.sampled.values.iter().filter(|v| v.is_none()).count();
+    let mut unread = 0;
+    let mut value_only = 0;
+    let displacement = solved
+        .sampled
+        .points
+        .iter()
+        .zip(&solved.sampled.values)
+        .map(|(&x, read)| {
+            if let Some((u, _)) = *read {
+                u
+            } else if let Some(u) = solved.native.isolated_displacement(x) {
+                value_only += 1;
+                u
+            } else {
+                unread += 1;
+                [f64::NAN; 3]
+            }
+        })
+        .collect::<Vec<_>>();
     if unread > 0 {
-        warnings.push(format!("{unread} points of the drawn surface are on no volume: they show no value"));
+        warnings.push(format!("No verified IGA reading at {unread} points of the drawn surface. These points have no value."));
     }
     let norm = |v: [f64; 3]| v.iter().map(|c| c * c).sum::<f64>().sqrt();
     let forces = norm(solved.applied_total) + solved.reactions.iter().map(|(_, f)| norm(*f)).sum::<f64>();
@@ -272,7 +290,7 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
         .map(|(x, read)| {
             json!({
                 "at": x,
-                "displacement": read.map(|(u, _)| u),
+                "displacement": read.map(|(u, _)| u).or_else(|| solved.native.isolated_displacement(*x)),
                 "stress": read.map(|(_, stress)| stress),
                 "von_mises": read.map(|(_, stress)| fieldcraft_fem::von_mises(&stress)),
             })
@@ -324,6 +342,11 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
         "resolve": resolve,
         "tolerance": tolerance,
         "samples": solved.sampled.points.len(),
+        "surface_readings": {
+            "with_stress":displacement.len() - unread - value_only,
+            "displacement_only":value_only,
+            "unresolved":unread
+        },
         "unknowns": solved.unknowns,
         "max_von_mises": peak(solved.max_von_mises),
         "max_displacement": maximum,
@@ -341,7 +364,7 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
     let result = StaticResult {
         step: step.name.clone(),
         nodes: display.nodes.iter().map(|node| node.label).collect(),
-        displacement: values.iter().map(|read| read.map_or([f64::NAN; 3], |(u, _)| u)).collect(),
+        displacement,
         rotation: Vec::new(),
         reaction: Vec::new(),
         reaction_moment: Vec::new(),

@@ -160,8 +160,9 @@ fn native_path(
     for &p in &xyz {
         fieldcraft_model::progress::check()?;
         let read = native.at(p);
-        offsets.push(read.map(|(u, _)| u));
-        let Some((u, t)) = read else {
+        let displacement = read.map(|(u, _)| u).or_else(|| native.isolated_displacement(p));
+        offsets.push(displacement);
+        let Some(u) = displacement else {
             values.push(None);
             continue;
         };
@@ -170,17 +171,25 @@ fn native_path(
             Field::DisplacementX => u[0],
             Field::DisplacementY => u[1],
             Field::DisplacementZ => u[2],
-            Field::StressXx => t[0],
-            Field::StressYy => t[1],
-            Field::StressZz => t[2],
-            Field::StressXy => t[3],
-            Field::StressXz => t[4],
-            Field::StressYz => t[5],
-            Field::VonMises => fieldcraft_fem::von_mises(&t),
-            Field::MaxPrincipal => fieldcraft_fem::principal(&t)[0],
-            Field::MidPrincipal => fieldcraft_fem::principal(&t)[1],
-            Field::MinPrincipal => fieldcraft_fem::principal(&t)[2],
-            _ => return Err(EngineError::invalid("field", "use displacement or stress for IGA paths")),
+            _ => {
+                let Some((_, t)) = read else {
+                    values.push(None);
+                    continue;
+                };
+                match field {
+                    Field::StressXx => t[0],
+                    Field::StressYy => t[1],
+                    Field::StressZz => t[2],
+                    Field::StressXy => t[3],
+                    Field::StressXz => t[4],
+                    Field::StressYz => t[5],
+                    Field::VonMises => fieldcraft_fem::von_mises(&t),
+                    Field::MaxPrincipal => fieldcraft_fem::principal(&t)[0],
+                    Field::MidPrincipal => fieldcraft_fem::principal(&t)[1],
+                    Field::MinPrincipal => fieldcraft_fem::principal(&t)[2],
+                    _ => return Err(EngineError::invalid("field", "use displacement or stress for IGA paths")),
+                }
+            }
         };
         if !v.is_finite() {
             return Err(EngineError::invalid("points", "non-finite IGA field on the path"));

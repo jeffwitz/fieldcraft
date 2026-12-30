@@ -1,7 +1,7 @@
 # Static analysis on spline volumes
 
 Experimental fork of FieldCraft 0.11.0 at e0652cf. The IGA adapter lives in the personal fork. The spline solver stays in
-[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/c3c4a5bbc5747f1556bd104e43be9a49a0ec1b96/tools/column-elasticity).
+[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/84db1786f6de77c3c18d3f5891f41f3efb33fb99/tools/column-elasticity).
 
 ## Build in a fresh directory
 
@@ -320,7 +320,7 @@ the trivariate body against its B-rep and resolve the selected faces.
 ### Sending updates from SolidCraft
 
 Start the paired launcher from the kernel's
-[design handoff](https://github.com/jeffwitz/SolidCraftTrivariate/blob/c3c4a5bbc5747f1556bd104e43be9a49a0ec1b96/docs/capabilities/fieldcraft-handoff.md).
+[design handoff](https://github.com/jeffwitz/SolidCraftTrivariate/blob/84db1786f6de77c3c18d3f5891f41f3efb33fb99/docs/capabilities/fieldcraft-handoff.md).
 In **Model** choose **FieldCraft** to open the first study. Define its
 conditions in FieldCraft using the normal face sets. After editing a
 dimension in SolidCraft, send the design again. The same window opens
@@ -446,3 +446,21 @@ remain sensitive to resolution.
 At least one surface load is required. Gravity can accompany it. For
 gravity alone use the uniform or support options. Use this fork to
 reopen a study saved with this additional grading choice.
+
+### Boundary readings
+
+The display samples the tessellated design with its own chord envelope.
+Point requests and native paths use the tighter physical query envelope.
+A point just inside a hole can have no result even where a display
+triangle runs across it. The reply reports `surface_readings` with
+`with_stress`, `displacement_only` and `unresolved` counts. Their sum
+is `samples`. An inverse miss leaves the sample blank and raises a warning.
+At a declared isolated zero, displacement has a value but stress and
+von Mises are undefined. The same rule applies to point requests and
+paths through that location. The face map keeps its native parameter
+windows regardless of the diagnostic triangles.
+
+When the Inspector shares a side column with Results, initial heights
+leave room for the reply or properties. Controls and the complete IGA
+face list scroll. Separate panels and the user's dragged split keep
+their existing behaviour.

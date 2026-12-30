@@ -148,7 +148,19 @@ impl NativeField {
         self.spacing_mm() * MM
     }
 
-    /// SI query. Display tessellation tolerance must not bridge a gap in a path.
+    /// Only at an isolated map zero, retain the displacement without
+    /// reporting a stress from the last nonsingular inverse iterate.
+    pub fn isolated_displacement(&self, x: [f64; 3]) -> Option<[f64; 3]> {
+        let Live::Parents(f) = &*self.0 else {
+            return None;
+        };
+        let reach = f64::EPSILON.sqrt() * self.spacing_mm();
+        let (id, uvw) = f.geometry.singular_address(x.map(|a| a / MM), reach)?;
+        let (_, u) = f.field.position_and_displacement(id, uvw).ok()?;
+        Some(u.map(|a| a * MM))
+    }
+
+    /// SI query. Display tessellation tolerance must not bridge a gap in a path or a point probe.
     pub fn at(&self, x: [f64; 3]) -> Read {
         self.0.read(x, f64::EPSILON.sqrt() * self.spacing_mm())
     }
@@ -425,7 +437,7 @@ fn finish(
         applied_total: applied,
         reaction_total,
         reactions: reactions.into_iter().collect(),
-        points: problem.at.iter().map(|x| read(*x)).collect(),
+        points: problem.at.iter().map(|x| native.at(*x)).collect(),
         sampled,
         point_faces,
         max_von_mises,

@@ -19,7 +19,7 @@ const CLAMP_DEPTH: usize = 3;
 const LOAD_DEPTH: usize = 2;
 
 pub(super) struct Solution {
-    geometry: Geometry,
+    pub(super) geometry: Geometry,
     pub field: parents::Field,
     pub bindings: Vec<Binding>,
     pub travel: SurfaceTravel,

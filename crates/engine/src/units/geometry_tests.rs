@@ -1252,6 +1252,23 @@ fn iga_native_hydrostatic_runout() {
         assert!((r["reaction_total"][i].as_f64().unwrap() - value).abs() < 1e-5, "{r}");
     }
     assert!(r["max_von_mises"]["value"].as_f64().unwrap() < 1e-6, "{r}");
+    let counts = &r["surface_readings"];
+    assert_eq!(counts["unresolved"], 0);
+    assert_eq!(counts["with_stress"].as_u64().unwrap() + counts["displacement_only"].as_u64().unwrap(), r["samples"].as_u64().unwrap());
+    // On either singular endpoint the pressure gives an affine displacement,
+    // but no inverse gradient. The first point inside the plate has both.
+    for y in [16., 24.] {
+        let path = |field: &str| json!({"step":"All","points":[[28.,y,8.],[28.,y,7.5]],"samples":3,"field":field});
+        let u = run("results.path", path("displacement_x"));
+        let stress = run("results.path", path("stress_xx"));
+        for v in u["values"].as_array().unwrap() {
+            assert!((v.as_f64().unwrap() + 28. * (1. - 2. * 0.33) / 70000.).abs() < 1e-10, "{u}");
+        }
+        assert!(stress["values"][0].is_null(), "{stress}");
+        for v in &stress["values"].as_array().unwrap()[1..] {
+            assert!((v.as_f64().unwrap() + 1.).abs() < 1e-6, "{stress}");
+        }
+    }
 }
 
 #[test]
@@ -1330,5 +1347,33 @@ fn iga_native_exterior_peak_follows_a_rigid_motion_and_change_of_scale() {
         let probe = s.execute("solve.static.iga", &json!({"step":"Combined","spacing":30.*scale,"at":[m["at"]]})).unwrap();
         let at = magnitude(&probe["points"][0]["displacement"]);
         assert!((travel - at).abs() < 1e-6 * travel, "{probe}");
+    }
+}
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn iga_native_round_wall_pullback_keeps_probes_out_of_the_void() {
+    // Surface tessellation, on-surface requests and a near miss inside
+    // the void go through a single one-off command with ordinary settings.
+    let input: Value = serde_json::from_str(include_str!("../../tests/data/x_percage_horizontal_bord_R1.json")).unwrap();
+    let (_dir, mut s) = design(input["script"]["commands"].clone());
+    native_load_step(&mut s, "Body1", "F1:-z", "F1:-y");
+    s.execute("model.step.edit", &json!({"name":"Combined","loads":["PX"],"boundary_conditions":["HoldX"]})).unwrap();
+    let mut at = vec![];
+    for k in 0..32 {
+        let a = std::f64::consts::TAU * (k as f64 + 0.1) / 32.;
+        for r in [6., 5.999] {
+            at.push([30. + r * a.cos(), 26., 15. + r * a.sin()]);
+        }
+    }
+    let r = s.execute("solve.static.iga", &json!({"step":"Combined","spacing":30.,"at":at})).unwrap();
+    assert_eq!(r["surface_readings"]["with_stress"], r["samples"]);
+    assert_eq!(r["surface_readings"]["unresolved"], 0);
+    assert_eq!(r["surface_readings"]["displacement_only"], 0);
+    let readings = r["points"].as_array().unwrap();
+    assert_eq!(readings.len(), at.len());
+    for pair in readings.chunks_exact(2) {
+        assert!(pair[0]["displacement"].is_array() && pair[0]["stress"].is_array(), "{pair:?}");
+        assert!(pair[1]["displacement"].is_null() && pair[1]["stress"].is_null(), "{pair:?}");
     }
 }
