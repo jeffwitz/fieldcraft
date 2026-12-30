@@ -18,7 +18,8 @@ pub fn graded(
     tolerance: f64,
     refine: &Refinement,
 ) -> Check<(Mesh, Vec<u32>)> {
-    let volumes = seams::resolve(column_elasticity::host::Volumes::build(history)?, part, None, tolerance)?;
+    let (built, records) = column_elasticity::host::Volumes::build_traced(history)?;
+    let volumes = seams::resolve(built, part, None, tolerance)?;
     let b = volumes.body();
     let mut fixed = BTreeSet::new();
     if !refine.clamps.is_empty() {
@@ -37,6 +38,7 @@ pub fn graded(
         }
     }
     let mut mesh = generate_with(b, h, &fixed, refine.reentrant, refine.levels)?;
+    mesh.contacts = crate::ContactBounds::summarize(&records);
     mesh.profile_bound_mm = volumes.profile_bound_mm.clone();
     identify(b, mesh, part, volume, bounds, tolerance)
 }

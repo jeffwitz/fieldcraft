@@ -190,7 +190,29 @@ impl NativeField {
         self.0.read(x, f64::EPSILON.sqrt() * self.spacing_mm()).map(|(_, value)| value)
     }
 }
+/// Only displaced Boolean intersections. Count and bound exclude input
+/// arc reconciliation and any subsequent analysis or meshing error.
+#[derive(Default)]
+pub struct ContactBounds {
+    pub count: usize,
+    /// Exact rational upper bound on the largest squared movement in mm².
+    pub max_mm2: Option<String>,
+}
+
+impl ContactBounds {
+    fn summarize(records: &[solidcraft_trivariate::section_patches::columns::Contact]) -> Self {
+        Self { count: records.len(), max_mm2: records.iter().map(|r| &r.bound_mm2).max().map(|v| v.to_string()) }
+    }
+    pub fn warning(&self) -> Option<String> {
+        (self.count != 0).then(|| format!(
+            "Adjusted {} Boolean intersection(s) within local limits. See contact_bound_mm2 for the squared displacement bound. Check the original shape near these contacts.",
+            self.count
+        ))
+    }
+}
+
 pub struct Solved {
+    pub contacts: ContactBounds,
     /// Actual sizing input in metres, including any automatic adjustment.
     pub spacing: f64,
     pub construction: &'static str,
@@ -454,6 +476,7 @@ fn finish(
         spacing: problem.spacing,
         construction: "columns",
         profile_bound_mm: None,
+        contacts: ContactBounds::default(),
         volumes,
         unknowns,
         spans,

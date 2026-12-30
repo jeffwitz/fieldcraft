@@ -1675,3 +1675,34 @@ fn exercise_rounded_extrusion(input: &str) {
         assert!(r["strain_energy"].as_f64().unwrap() > 0.);
     }
 }
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn only_the_visible_line_arc_contacts_reach_the_native_pressure_summary() {
+    let source: Value = serde_json::from_str(include_str!("../../tests/data/overhanging_boss.json")).unwrap();
+    let (_dir, mut s) = design(source["script"]["commands"].clone());
+    for (name, face) in [("Fix", "F1:-z"), ("End", "F2:top")] {
+        s.execute("model.set.create", &json!({"name":name,"geometry":[{"body":"Body1","face":face}]})).unwrap();
+    }
+    s.execute("model.set.create", &json!({"name":"Part","geometry":[{"body":"Body1"}]})).unwrap();
+    s.execute("model.material.create", &json!({"name":"Steel","elastic":{"type":"isotropic","young":210000,"poisson":0.30}})).unwrap();
+    s.execute("model.section.create", &json!({"name":"Solid","set":"Part","material":"Steel","kind":{"type":"solid"}})).unwrap();
+    s.execute(
+        "model.boundary_condition.create",
+        &json!({"name":"Hold","type":"displacement","target":{"set":"Fix"},"values":[0,0,0,null,null,null]}),
+    )
+    .unwrap();
+    s.execute("model.load.create", &json!({"name":"P","type":"pressure","set":"End","magnitude":1.0})).unwrap();
+    s.execute("model.step.create", &json!({"name":"Axial","procedure":{"type":"static"},"boundary_conditions":["Hold"],"loads":["P"]})).unwrap();
+    s.execute("mesh.iga", &json!({"step":"Axial","spacing":47.25,"resolve":"native_uniform"})).unwrap();
+    let reply = s.execute("solve.run", &json!({})).unwrap();
+    let r = &reply["steps"][0]["summary"];
+    assert_eq!(r["volume_solver"], "parents");
+    assert_eq!(r["displaced_contacts"], 2);
+    assert_ne!(r["contact_bound_mm2"].as_str().unwrap(), "0");
+    assert!(r["profile_bound_mm"].is_null());
+    assert!(r["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("contact_bound_mm2")));
+    let area = std::f64::consts::PI * (37.5_f64.powi(2) - 25_f64.powi(2));
+    assert!((r["reaction_total"][2].as_f64().unwrap() / area - 1.).abs() < 1e-6);
+    assert!(r["strain_energy"].as_f64().unwrap() > 0.);
+}
