@@ -1,7 +1,7 @@
 # Static analysis on spline volumes
 
 Experimental fork of FieldCraft 0.11.0 at e0652cf. The IGA adapter lives in the personal fork. The spline solver stays in
-[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/f69e118fa02516b0305dd05a92438a1c7557c75f/tools/column-elasticity).
+[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/2098fd0c94568d614c6f4496de314cdf64f0d7bd/tools/column-elasticity).
 
 ## Build in a fresh directory
 
@@ -304,6 +304,12 @@ the trivariate body against its B-rep and resolve the selected faces.
    can be coarsened. The result reports the actual spacing and warns if
    it changed. Prescribed spacing is never coarsened. A grid with too
    many independent interior pairs is refused before the solve.
+   After enforcing inter-volume continuity and prescribed displacements,
+   the solver also checks the actual matrix pattern before integration.
+   If a budget message reports too many stiffness blocks, try a larger
+   spacing or reduce the grading. Changing one spacing can alter several
+   neighbouring grids, so counts may vary non-monotonically. This check
+   does not predict the memory needed for factorisation.
    Verify convergence even if the automatic size fits.
    **Uniform** works with any supported load. **At loaded steps**
    grades towards an inner corner below a loaded upper level. The same
@@ -320,7 +326,7 @@ the trivariate body against its B-rep and resolve the selected faces.
 ### Sending updates from SolidCraft
 
 Start the paired launcher from the kernel's
-[design handoff](https://github.com/jeffwitz/SolidCraftTrivariate/blob/f69e118fa02516b0305dd05a92438a1c7557c75f/docs/capabilities/fieldcraft-handoff.md).
+[design handoff](https://github.com/jeffwitz/SolidCraftTrivariate/blob/2098fd0c94568d614c6f4496de314cdf64f0d7bd/docs/capabilities/fieldcraft-handoff.md).
 In **Model** choose **FieldCraft** to open the first study. Define its
 conditions in FieldCraft using the normal face sets. After editing a
 dimension in SolidCraft, send the design again. The same window opens
