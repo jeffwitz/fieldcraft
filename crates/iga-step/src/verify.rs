@@ -1,5 +1,7 @@
 //! Cross-check the body and every selected face before assembling a system.
 use super::*;
+use solidcraft_trivariate::nurbs_body::WideNurbsBody;
+mod extrema;
 use column_elasticity::host::Measures;
 use fieldcraft_mesh::tet::geometry::closest_on_triangle;
 type Point = [f64; 3];
@@ -20,10 +22,10 @@ fn bounds(points: &[Point]) -> [Point; 2] {
     }
     b
 }
-pub(super) fn body(problem: &Problem, native: &Measures) -> Result<()> {
-    geometry(problem, native.volume, &native.boundary)
+pub(super) fn body(problem: &Problem, native: &Measures, trivariates: &WideNurbsBody) -> Result<()> {
+    geometry(problem, native.volume, &native.boundary, trivariates)
 }
-pub(super) fn geometry(problem: &Problem, volume: f64, boundary: &[Point]) -> Result<()> {
+pub(super) fn geometry(problem: &Problem, volume: f64, boundary: &[Point], trivariates: &WideNurbsBody) -> Result<()> {
     let surface = problem.part.surface();
     let points = surface.points();
     let b = bounds(points);
@@ -40,9 +42,16 @@ pub(super) fn geometry(problem: &Problem, volume: f64, boundary: &[Point]) -> Re
     if !reach.is_finite() || !(reach > 0. && extent > 0. && vol > 0.) || (surface.volume() - vol).abs() > SAME_AREA * vol {
         return Err(refused("host and IGA volume disagree"));
     }
-    let samples: Vec<_> = boundary.iter().map(|p| p.map(|x| x * MM)).collect();
-    if bounds(&samples).into_iter().zip(b).any(|(a, h)| norm(sub(a, h)) > reach) {
-        return Err(refused("host and IGA bounds disagree"));
+    let agrees = |s: &[Point]| bounds(s).into_iter().zip(b).all(|(a, h)| norm(sub(a, h)) <= reach);
+    let mut samples: Vec<_> = boundary.iter().map(|p| p.map(|x| x * MM)).collect();
+    if !agrees(&samples) {
+        // A sparse span stencil can miss an off-axis extremum. Retain the
+        // original checks, including distances for all six new witnesses.
+        let extra = extrema::witnesses(trivariates, reach / (8. * MM))?;
+        samples.extend(extra.map(|p| p.map(|x| x * MM)));
+        if !agrees(&samples) {
+            return Err(refused("host and IGA bounds disagree"));
+        }
     }
     // Query the same closed boxes as the exhaustive scan. The index
     // only prunes boxes, every witness still needs its metric test.

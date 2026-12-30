@@ -317,7 +317,7 @@ pub(super) fn try_solve(p: &Problem, automatic: bool) -> Result<Option<Solved>> 
     let tags = p.supports.iter().map(|bc| bc.face).chain(p.loads.iter().flatten().filter_map(verify::face)).collect();
     let (mut body, route, bound) = construct(p, source, edit, &tags)?;
     let mut geometry = Geometry::new(&body, ORDER).map_err(|e| refused(e.to_string()))?;
-    verify::geometry(p, geometry.volume, &geometry.boundary)?;
+    verify::geometry(p, geometry.volume, &geometry.boundary, &body)?;
     let groups = match selected(p, &body, &geometry, tags.clone()) {
         Ok(groups) => groups,
         Err(cause) => {
@@ -325,7 +325,7 @@ pub(super) fn try_solve(p: &Problem, automatic: bool) -> Result<Option<Solved>> 
                 return Err(cause);
             }
             geometry = Geometry::new(&body, ORDER).map_err(|e| refused(e.to_string()))?;
-            verify::geometry(p, geometry.volume, &geometry.boundary)?;
+            verify::geometry(p, geometry.volume, &geometry.boundary, &body)?;
             selected(p, &body, &geometry, tags)?
         }
     };

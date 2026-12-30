@@ -234,6 +234,9 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
         tolerance,
         at: &at,
     })?;
+    if solved.profile_bound_mm.is_some() {
+        warnings.push("The geometry includes a bounded profile approximation. See profile_bound_mm in the solve summary.".into());
+    }
     if solved.native.redundant_edges() {
         warnings.push(
             "Reentrant edge grading added no knots beyond clamp grading at this spacing. Check the sharp edges and compare a finer solution.".into(),

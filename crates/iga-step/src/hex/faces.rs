@@ -36,7 +36,8 @@ pub fn graded(
             }
         }
     }
-    let mesh = generate_with(b, h, &fixed, refine.reentrant, refine.levels)?;
+    let mut mesh = generate_with(b, h, &fixed, refine.reentrant, refine.levels)?;
+    mesh.profile_bound_mm = volumes.profile_bound_mm.clone();
     identify(b, mesh, part, volume, bounds, tolerance)
 }
 fn identify(b: &Body, mesh: Mesh, part: &Part, volume: f64, bounds: [[f64; 3]; 2], tolerance: f64) -> Check<(Mesh, Vec<u32>)> {

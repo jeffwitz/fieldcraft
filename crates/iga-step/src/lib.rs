@@ -349,7 +349,7 @@ fn solve_sized(problem: &Problem, automatic: bool) -> Result<Solved> {
         selected.insert(tag, group);
     }
     let mut prepared = volumes.prepare_surfaces(problem.spacing / MM, loaded, problem.resolve == Grading::Steps).map_err(refused)?;
-    verify::body(problem, prepared.measures())?;
+    verify::body(problem, prepared.measures(), volumes.body())?;
     let mut groups = BTreeMap::new();
     for (tag, caps) in selected {
         let group = verify::group(problem, tag, caps, prepared.measures())?;
@@ -378,7 +378,7 @@ fn solve_sized(problem: &Problem, automatic: bool) -> Result<Solved> {
             }
         }
         prepared = volumes.refine_edges(prepared, &fixed, inside).map_err(refused)?;
-        verify::body(problem, prepared.measures())?;
+        verify::body(problem, prepared.measures(), volumes.body())?;
     }
     let (expected, size) = verify::apply(problem, &groups, &mut conditions, prepared.measures().volume)?;
     let field = prepared.solve(material.young / MPA, material.poisson, &conditions).map_err(refused)?;
@@ -394,7 +394,7 @@ fn solve_sized(problem: &Problem, automatic: bool) -> Result<Solved> {
         }
     }
     let reaction_total = reactions.values().fold([0.0; 3], |a, b| [a[0] + b[0], a[1] + b[1], a[2] + b[2]]);
-    finish(
+    let mut result = finish(
         problem,
         volumes.count(),
         field.unknowns(),
@@ -405,7 +405,9 @@ fn solve_sized(problem: &Problem, automatic: bool) -> Result<Solved> {
         reaction_total,
         reactions,
         Live::Columns(Arc::new(field)),
-    )
+    )?;
+    result.profile_bound_mm = volumes.profile_bound_mm;
+    Ok(result)
 }
 
 #[allow(clippy::too_many_arguments)]

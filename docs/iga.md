@@ -239,6 +239,24 @@ and one of its listed region indices to inspect the analysis controls.
   the generating profiles. It does not bound motion of an intersection
   curve or local stress error.
 
+### Rounded sketch profiles and the host check
+
+The paired kernel can reconcile two incident sketch endpoints whose
+radii differ by at most one millionth of the smaller radius. Both indexed
+endpoints stay fixed. The kernel also bounds the complete circular sweep.
+The IGA step summary and the native Hex20 command return any nonempty
+`profile_bound_mm` and a warning. A bound on the profile is separate from
+the host comparison and from discretization error.
+
+A rotated arc can have its coordinate extremum between the original
+sampling stations. When the sampled bounds disagree, the adapter extracts
+the exposed parts of the spline faces, subdivides their positive-weight
+Bézier controls and adds six extreme surface witnesses. It retains all
+original witnesses, the same chord tolerance, the volume checks and the
+individual distance checks against host triangles. A control hull is used
+only to guide the search. An exhausted refinement budget is a refusal.
+This is a numerical host consistency check.
+
 On native steps the automatic chord for B-rep verification takes the
 smallest cylinder, sphere or minor torus radius into account even at
 coarse knot spacing. A user-specified chord still takes precedence.

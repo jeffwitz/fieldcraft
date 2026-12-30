@@ -1632,3 +1632,46 @@ fn iga_named_stock_survives_two_chamfers() {
     assert!((result["reaction_total"][0].as_f64().unwrap() - 500.).abs() < 1e-5);
     assert!(result["strain_energy"].as_f64().unwrap() > 0.);
 }
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn exported_arc_rounding_keeps_the_named_caps() {
+    for input in [include_str!("../../tests/data/rotated_arc.json"), include_str!("../../tests/data/rotated_extremum.json")] {
+        exercise_rounded_extrusion(input);
+    }
+}
+
+fn exercise_rounded_extrusion(input: &str) {
+    let source: Value = serde_json::from_str(input).unwrap();
+    let commands = source["script"]["commands"].clone();
+    let (_dir, mut hex) = design(commands.clone());
+    let reply = hex.execute("mesh.hex.native", &json!({"size":8.0})).unwrap();
+    let bound = reply["profile_bound_mm"].as_str().unwrap();
+    assert!(reply["elements"].as_u64().unwrap() > 0);
+    assert_eq!(hex.execute("mesh.quality", &json!({})).unwrap()["valid"], reply["elements"]);
+    let (_dir, mut s) = design(commands);
+    for (name, face) in [("Fix", "F2:start"), ("End", "F2:top")] {
+        s.execute("model.set.create", &json!({"name":name,"geometry":[{"body":"Body1","face":face}]})).unwrap();
+    }
+    s.execute("model.set.create", &json!({"name":"Part","geometry":[{"body":"Body1"}]})).unwrap();
+    s.execute("model.material.create", &json!({"name":"Al","elastic":{"type":"isotropic","young":70000,"poisson":0.33}})).unwrap();
+    s.execute("model.section.create", &json!({"name":"Solid","set":"Part","material":"Al","kind":{"type":"solid"}})).unwrap();
+    s.execute(
+        "model.boundary_condition.create",
+        &json!({"name":"Hold","type":"displacement","target":{"set":"Fix"},"values":[0,0,0,null,null,null]}),
+    )
+    .unwrap();
+    s.execute("model.load.create", &json!({"name":"P","type":"pressure","set":"End","magnitude":1.0})).unwrap();
+    s.execute("model.step.create", &json!({"name":"Axial","procedure":{"type":"static"},"boundary_conditions":["Hold"],"loads":["P"]})).unwrap();
+    let area = 74. * 46. - (4. - std::f64::consts::PI) * 4_f64.powi(2);
+    for mode in ["uniform", "native_uniform"] {
+        s.execute("mesh.iga", &json!({"step":"Axial","spacing":14,"resolve":mode})).unwrap();
+        let reply = s.execute("solve.run", &json!({})).unwrap();
+        let r = &reply["steps"][0]["summary"];
+        assert_eq!(r["profile_bound_mm"], bound, "{mode}");
+        assert!(r["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("profile_bound_mm")));
+        assert!((r["reaction_total"][2].as_f64().unwrap() / area - 1.).abs() < 1e-6);
+        assert!((r["volume"].as_f64().unwrap() / (area * 9.) - 1.).abs() < 1e-6);
+        assert!(r["strain_energy"].as_f64().unwrap() > 0.);
+    }
+}
