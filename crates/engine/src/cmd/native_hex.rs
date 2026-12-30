@@ -72,7 +72,10 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     if m.fraction == 0. {
         warnings.push("Kept the native grid after checking mesh quality.".to_string())
     }
-    let result = json!({"kind":"hex20","resolve":mode,"levels":refine.levels,"nodes":m.nodes.len(),"elements":m.elements.len(),"boundary_faces":m.skin.len(),"motion_fraction":m.fraction,"min_scaled_jacobian":m.minimum,"max_edge_ratio":m.ratio,"marked":m.low,"warnings":warnings});
+    if m.profile_bound_mm.is_some() {
+        warnings.push("Rounded sketch inputs were reconciled within the reported profile bound.".to_string());
+    }
+    let result = json!({"kind":"hex20","profile_bound_mm":m.profile_bound_mm,"resolve":mode,"levels":refine.levels,"nodes":m.nodes.len(),"elements":m.elements.len(),"boundary_faces":m.skin.len(),"motion_fraction":m.fraction,"min_scaled_jacobian":m.minimum,"max_edge_ratio":m.ratio,"marked":m.low,"warnings":warnings});
     s.model = model;
     Ok(cleared.report(s, result))
 }
