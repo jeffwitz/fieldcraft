@@ -49,11 +49,6 @@ fn check_caps(r: &Value, faces: &[&str], area: f64) {
 #[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
 fn height_steps_keep_vertex_warnings_and_annular_pressures() {
     let result = cap_study("benchmarks/fem-reference-parts/refused/lever_tangent_top.json", &["F1:-z"], &["F2:top", "F3:top"], 27.);
-    if !cfg!(feature = "review-height-steps") {
-        let why = result.expect_err("unrequested experimental path");
-        assert!(why.contains("curved_skeleton_span_budget_exceeded") && !why.contains("Height review"), "{why}");
-        return;
-    }
     let r = result.unwrap();
     let area = 2. * std::f64::consts::PI * (18_f64.powi(2) - 9_f64.powi(2));
     check_caps(&r, &["F1:-z", "F2:top", "F3:top"], area);
@@ -68,11 +63,6 @@ fn height_steps_keep_vertex_warnings_and_annular_pressures() {
 #[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
 fn height_steps_retain_the_displacements_and_all_named_faces() {
     let result = cap_study("tests/regressions/plane_partition/rod_tangent.json", &["F2:start", "F6:start"], &["F2:top", "F6:top"], 70.5);
-    if !cfg!(feature = "review-height-steps") {
-        let why = result.expect_err("unrequested experimental path");
-        assert!(why.contains("acute material corner exceeds the regular section angle limit") && !why.contains("Height review"), "{why}");
-        return;
-    }
     let r = result.unwrap();
     let area = std::f64::consts::PI * (75_f64.powi(2) - 44_f64.powi(2) + 55_f64.powi(2) - 36_f64.powi(2));
     check_caps(&r, &["F2:start", "F6:start", "F2:top", "F6:top"], area);

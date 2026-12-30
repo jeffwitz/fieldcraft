@@ -399,38 +399,24 @@ fn construct(
     edit: Option<FloorRound>,
     tags: &BTreeSet<u32>,
 ) -> Result<(WideNurbsBody, &'static str, Option<String>, crate::ContactBounds)> {
-    use solidcraft_trivariate::section_patches::solidcraft_columns::FinishRoute;
+    use solidcraft_trivariate::section_patches::solidcraft_columns::{FinishRoute, GeometryReview};
     let plan = Construction::from_operations(source, edit).map_err(refused)?;
     let (route, bound) = plan.description();
-    match plan {
-        Construction::Spatial(part) => Ok((part.into_analysis_body().map_err(refused)?, route, bound, crate::ContactBounds::default())),
-        Construction::Columns { source, frame, finish } => {
-            let (volumes, records) = match Volumes::build_traced(&source.to_string()) {
-                Ok(pair) => pair,
-                // Neither a face mismatch nor an analysis failure may trigger
-                // another construction. Restrict this trial to sharp input.
-                #[cfg(feature = "review-height-steps")]
-                Err(primary) if finish.is_none() && bound.is_none() => {
-                    let review = solidcraft_trivariate::section_patches::columns::tangent_review(&source)
-                        .map_err(|detail| refused(format!("{primary}. Height review: {detail}")))?;
-                    let bounds =
-                        crate::ContactBounds { count: review.changes.len(), max_mm2: review.maximum_movement_squared().map(|v| v.to_string()) };
-                    let mut body = review.body;
-                    frame.restore(&mut body);
-                    // The caller must compute geometry, resolve the selected
-                    // windows against the restored body and check the loads.
-                    return Ok((body, "column_transition", None, bounds));
-                }
-                Err(primary) => return Err(refused(primary)),
-            };
-            let placed =
-                volumes.place(frame, finish.as_ref(), |v| hex::seams::in_frame(frame, v, p.part, Some(tags), p.tolerance)).map_err(refused)?;
+    // Geometry is chosen once by the kernel. A seam or host failure
+    // must not be reinterpreted as a reason to try another partition.
+    let candidate = Volumes::from_plan(plan, |frame, v| hex::seams::in_frame(frame, v, p.part, Some(tags), p.tolerance)).map_err(refused)?;
+    match candidate {
+        GeometryReview::Primary(placed, records) => {
             let construction = match placed.route {
                 FinishRoute::Sharp => route,
                 FinishRoute::Compact => "compact",
                 FinishRoute::Layers => "edge_layers",
             };
             Ok((placed.body, construction, bound, crate::ContactBounds::summarize(&records)))
+        }
+        GeometryReview::Transition(review) => {
+            let bounds = crate::ContactBounds { count: review.changes.len(), max_mm2: review.maximum_movement_squared().map(|v| v.to_string()) };
+            Ok((review.body, "column_transition", bound, bounds))
         }
     }
 }
