@@ -20,7 +20,7 @@ const MM: f64 = 1e-3;
 const MPA: f64 = 1e6;
 /// Initial automatic spacing as a fraction of the body's diagonal.
 pub const RELATIVE_SPACING: f64 = 1.0 / 24.0;
-/// The degree of the displacement splines.
+/// Minimum displacement degree. A native parent can require more.
 pub const DEGREE: usize = 3;
 /// A host face and the caps found on it agree in area within this part of it: the host's is
 /// that of its facets.
@@ -60,14 +60,25 @@ enum Live {
     Columns(Field),
     Parents(rounded::Solution),
 }
+type LocalReading = (usize, column_elasticity::host::Read);
 impl Live {
-    fn read(&self, x: [f64; 3], reach: f64) -> Read {
+    fn read(&self, x: [f64; 3], reach: f64) -> Option<LocalReading> {
         let at = x.map(|c| c / MM);
-        let sample = match self {
-            Self::Columns(f) => f.at(at, reach),
-            Self::Parents(f) => f.at(at, reach),
+        let (degree, (u, s)) = match self {
+            Self::Columns(f) => (DEGREE, f.at(at, reach)?),
+            Self::Parents(f) => f.at(at, reach)?,
         };
-        sample.map(|(u, s)| (u.map(|v| v * MM), s.map(|v| v * MPA)))
+        Some((degree, (u.map(|v| v * MM), s.map(|v| v * MPA))))
+    }
+}
+
+/// Display target for each endpoint of an edge. A native chart can
+/// carry different orders in its three directions. Use their maximum
+/// since the surface triangle need not follow a parameter line.
+fn display_read(base: f64, sample: Option<LocalReading>) -> (f64, Read) {
+    match sample {
+        Some((degree, value)) => (base / degree as f64, Some(value)),
+        None => (f64::INFINITY, None),
     }
 }
 impl std::fmt::Debug for NativeField {
@@ -162,7 +173,7 @@ impl NativeField {
 
     /// SI query. Display tessellation tolerance must not bridge a gap in a path or a point probe.
     pub fn at(&self, x: [f64; 3]) -> Read {
-        self.0.read(x, f64::EPSILON.sqrt() * self.spacing_mm())
+        self.0.read(x, f64::EPSILON.sqrt() * self.spacing_mm()).map(|(_, value)| value)
     }
 }
 pub struct Solved {
@@ -398,15 +409,16 @@ fn finish(
 ) -> Result<Solved> {
     let native = NativeField(std::sync::Arc::new(live));
     let reach = (4.0 * problem.tolerance / MM).max(1e-6);
-    let read = |x| native.0.read(x, reach);
-    let spacing = problem.spacing / DEGREE as f64;
+    // The guard for extra stress-driven splits keeps its existing
+    // physical scale, independently of the order-driven target.
+    let contrast_floor = problem.spacing / DEGREE as f64 / 128.;
     let surface = problem.part.surface();
     // A very fine restraint knot at a single corner otherwise colours an
     // entire coarse triangle. Add actual field evaluations when a surface
     // edge traverses a large stress contrast. Never average the peak.
     let scale = (2. * problem.material.young * energy / volume).sqrt();
     let contrast = |a: &Read, b: &Read, h: f64| {
-        if h <= spacing / 128. {
+        if h <= contrast_floor {
             return false;
         }
         let (Some((_, sa)), Some((_, sb))) = (a, b) else { return false };
@@ -417,10 +429,7 @@ fn finish(
         surface.points(),
         surface.triangles(),
         surface.tri_face(),
-        |x, _| match read(x) {
-            Some(v) => (spacing, Some(v)),
-            None => (f64::INFINITY, None),
-        },
+        |x, _| display_read(problem.spacing, native.0.read(x, reach)),
         contrast,
     )?;
     let point_faces = sampled.point_faces();
@@ -465,3 +474,42 @@ fn peaks(sampled: &Sampled<Read>, faces: &[Option<u32>]) -> (Option<Peak>, Optio
     (stress, travel)
 }
 pub mod hex;
+
+#[cfg(test)]
+mod display_tests {
+    use super::{DEGREE, display_read, sampled};
+
+    #[test]
+    fn surface_spacing_follows_only_the_local_displacement_order() {
+        let missing = display_read(1., None);
+        assert!(missing.0.is_infinite() && missing.1.is_none());
+        for case in 0..50 {
+            let degree = 4 + case % 5;
+            let unit = 2f64.powi(case as i32 / 5 - 4);
+            let base = 5. * unit;
+            let points = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [3., 0., 0.], [4., 0., 0.], [3., 1., 0.]].map(|mut p| {
+                p.rotate_right(case % 3);
+                p.map(|x| (x - 1.) * unit)
+            });
+            let tri = [[0, 1, 2], [3, 4, 5]];
+            let out = sampled::refine(&points, &tri, &[0, 1], |p, face| {
+                let order = if face == Some(0) { DEGREE } else { degree };
+                display_read(base, Some((order, (p, [0.; 6]))))
+            })
+            .unwrap();
+            assert!(out.stopped.is_none());
+            assert_eq!(out.tri_face.iter().filter(|&&id| id == 0).count(), 1);
+            assert!(out.tri_face.iter().filter(|&&id| id == 1).count() > 1);
+            for (t, id) in out.triangles.iter().zip(&out.tri_face) {
+                let target = base / if *id == 0 { 3. } else { degree as f64 };
+                for (i, j) in sampled::sides(*t) {
+                    let p = out.points[i as usize];
+                    let q = out.points[j as usize];
+                    let square = p.into_iter().zip(q).map(|(a, b)| (a - b).powi(2)).sum::<f64>();
+                    assert!(square <= target * target);
+                    assert_eq!(out.values[i as usize], Some((p, [0.; 6])));
+                }
+            }
+        }
+    }
+}

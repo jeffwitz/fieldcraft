@@ -250,9 +250,17 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
             points.len()
         ));
     }
-    if solved.sampled.stopped.is_some() {
-        warnings.push("Surface sampling reached its limit. Use a path through the native field to check local peaks.".into());
-    }
+    use fieldcraft_fcm_step::sampled::{MOST_POINTS, MOST_ROUNDS, Stopped};
+    let display_limit = solved.sampled.stopped.map(|reason| {
+        let (kind, cap) = match reason {
+            Stopped::Points => ("points", MOST_POINTS),
+            Stopped::Rounds => ("rounds", MOST_ROUNDS),
+        };
+        warnings.push(format!(
+            "Surface sampling reached its refinement limit ({cap} {kind}). This affects only the plot. Use a path through the native field to check local peaks."
+        ));
+        json!({"kind":kind, "cap":cap})
+    });
     let mut unread = 0;
     let mut value_only = 0;
     let displacement = solved
@@ -345,7 +353,8 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
         "surface_readings": {
             "with_stress":displacement.len() - unread - value_only,
             "displacement_only":value_only,
-            "unresolved":unread
+            "unresolved":unread,
+            "refinement_limit":display_limit
         },
         "unknowns": solved.unknowns,
         "max_von_mises": peak(solved.max_von_mises),

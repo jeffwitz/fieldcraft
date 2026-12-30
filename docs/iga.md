@@ -450,6 +450,18 @@ reopen a study saved with this additional grading choice.
 ### Boundary readings
 
 The display samples the tessellated design with its own chord envelope.
+For each result sample, divide the effective base spacing by the
+largest displacement degree at its actual parent address. The smaller
+target at an edge's endpoints drives its display subdivision. A high
+degree on a distant parent cannot change that local target. Conforming
+splits can still affect neighbours. Extra splits respond to stress
+contrast. These operations only sample the solved field.
+`surface_readings.refinement_limit` is null when that process completed.
+Otherwise it reports the cap on added refinement, in total points or
+rounds. A pre-existing design triangulation above the point cap is
+retained. A cap applies to the picture and does not change quadrature,
+the solution or the displacement search in the native basis.
+
 The IGA legend gives locations on that undeformed surface in the current
 display units. Click a maximum or minimum to open its surface sample.
 Amplifying displacement moves the marker and leaves the reference

@@ -27,11 +27,15 @@ pub(super) struct Solution {
 }
 
 impl Solution {
-    pub fn at(&self, x: [f64; 3], reach: f64) -> Option<column_elasticity::host::Read> {
+    /// Preserve the order of the field at the same address used to
+    /// read the tensor. Another inverse on a seam may pick a neighbour.
+    pub(super) fn at(&self, x: [f64; 3], reach: f64) -> Option<super::LocalReading> {
         let (id, uvw) = self.geometry.locate(x, reach)?;
         let s = self.field.sample(id, uvw).ok()?;
         let t = s.stress;
-        Some((s.displacement, [t[0][0], t[1][1], t[2][2], t[0][1], t[0][2], t[1][2]]))
+        let degree = *self.field.degrees().get(id)?.iter().max()?;
+        let reading = (s.displacement, [t[0][0], t[1][1], t[2][2], t[0][1], t[0][2], t[1][2]]);
+        Some((degree, reading))
     }
 }
 
