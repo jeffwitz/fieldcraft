@@ -234,6 +234,9 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
         tolerance,
         at: &at,
     })?;
+    if let Some(message) = solved.contacts.warning() {
+        warnings.push(message);
+    }
     if solved.profile_bound_mm.is_some() {
         warnings.push("The geometry includes a bounded profile approximation. See profile_bound_mm in the solve summary.".into());
     }
@@ -345,6 +348,8 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
         "material": material_name,
         "construction":solved.construction,
         "profile_bound_mm":solved.profile_bound_mm,
+        "displaced_contacts":solved.contacts.count,
+        "contact_bound_mm2":solved.contacts.max_mm2,
         "volume_solver": if vertices.is_some() { "parents" } else { "columns" },
         "face_map":solved.native.face_bindings().map(|links|super::iga_faces::summary(links,None)),
         "singular_span_vertices": vertices,

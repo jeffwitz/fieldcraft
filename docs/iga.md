@@ -257,6 +257,22 @@ individual distance checks against host triangles. A control hull is used
 only to guide the search. An exhausted refinement budget is a refusal.
 This is a numerical host consistency check.
 
+### Bounded line and circle intersections
+
+The native parent solver and the Hex20 command also report
+`displaced_contacts` and `contact_bound_mm2`. The latter is the exact
+rational upper bound on the largest squared contact displacement in
+square millimetres. It is absent or null when no contact moved.
+The movement warning applies to surviving boundaries. Erased construction
+intersections need no displacement record. To obtain a length take
+the square root of the rational value. Do not combine this with the
+sketch radius bound by taking their maximum.
+
+The strict column solver and SolidCraft snapshot keep their own refusals.
+FieldCraft still verifies the active body against the design and resolves
+the selected faces before solving. Loading a bare STEP gives no native
+construction history.
+
 On native steps the automatic chord for B-rep verification takes the
 smallest cylinder, sphere or minor torus radius into account even at
 coarse knot spacing. A user-specified chord still takes precedence.

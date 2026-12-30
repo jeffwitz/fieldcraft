@@ -49,6 +49,7 @@ fn support(c: &[usize; 8], x: [usize; 3], n: [usize; 3]) -> Vec<(usize, usize)> 
 
 #[derive(Default)]
 pub struct Mesh {
+    pub contacts: crate::ContactBounds,
     /// Input profile enclosure, separate from the element interpolation error.
     pub profile_bound_mm: Option<String>,
     pub nodes: Vec<[f64; 3]>,
@@ -232,8 +233,9 @@ fn generate_with(body: &Body, h: f64, fixed: &std::collections::BTreeSet<usize>,
 
 pub fn build(history: &str, h: f64) -> Check<(Mesh, Body)> {
     let json = solidcraft_trivariate::json::parse(history).map_err(|e| e.to_string())?;
-    let (part, _) = solidcraft_trivariate::section_patches::columns::placed_cells_wide(&json, None).map_err(|e| e.to_string())?;
+    let (part, records) = solidcraft_trivariate::section_patches::columns::placed_cells_wide(&json, None).map_err(|e| e.to_string())?;
     let mut m = generate(&part.body, h)?;
+    m.contacts = crate::ContactBounds::summarize(&records);
     m.profile_bound_mm = part.profile_bound_mm.map(|v| v.to_string());
     Ok((m, part.body))
 }

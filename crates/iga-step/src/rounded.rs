@@ -315,7 +315,7 @@ pub(super) fn try_solve(p: &Problem, automatic: bool) -> Result<Option<Solved>> 
     check_supports(p.supports)?;
     let (depth, target) = native_grading(p.resolve)?;
     let tags = p.supports.iter().map(|bc| bc.face).chain(p.loads.iter().flatten().filter_map(verify::face)).collect();
-    let (mut body, route, bound) = construct(p, source, edit, &tags)?;
+    let (mut body, route, bound, contacts) = construct(p, source, edit, &tags)?;
     let mut geometry = Geometry::new(&body, ORDER).map_err(|e| refused(e.to_string()))?;
     verify::geometry(p, geometry.volume, &geometry.boundary, &body)?;
     let groups = match selected(p, &body, &geometry, tags.clone()) {
@@ -358,6 +358,7 @@ pub(super) fn try_solve(p: &Problem, automatic: bool) -> Result<Option<Solved>> 
     )?;
     result.construction = route;
     result.profile_bound_mm = bound;
+    result.contacts = contacts;
     Ok(Some(result))
 }
 
@@ -392,14 +393,19 @@ fn travel(p: &Problem, body: &WideNurbsBody, g: &Geometry, bindings: &[Binding],
     }
 }
 
-fn construct(p: &Problem, source: Json, edit: Option<FloorRound>, tags: &BTreeSet<u32>) -> Result<(WideNurbsBody, &'static str, Option<String>)> {
+fn construct(
+    p: &Problem,
+    source: Json,
+    edit: Option<FloorRound>,
+    tags: &BTreeSet<u32>,
+) -> Result<(WideNurbsBody, &'static str, Option<String>, crate::ContactBounds)> {
     use solidcraft_trivariate::section_patches::solidcraft_columns::FinishRoute;
     let plan = Construction::from_operations(source, edit).map_err(refused)?;
     let (route, bound) = plan.description();
     match plan {
-        Construction::Spatial(part) => Ok((part.into_analysis_body().map_err(refused)?, route, bound)),
+        Construction::Spatial(part) => Ok((part.into_analysis_body().map_err(refused)?, route, bound, crate::ContactBounds::default())),
         Construction::Columns { source, frame, finish } => {
-            let volumes = Volumes::build(&source.to_string()).map_err(refused)?;
+            let (volumes, records) = Volumes::build_traced(&source.to_string()).map_err(refused)?;
             let placed =
                 volumes.place(frame, finish.as_ref(), |v| hex::seams::in_frame(frame, v, p.part, Some(tags), p.tolerance)).map_err(refused)?;
             let construction = match placed.route {
@@ -407,7 +413,7 @@ fn construct(p: &Problem, source: Json, edit: Option<FloorRound>, tags: &BTreeSe
                 FinishRoute::Compact => "compact",
                 FinishRoute::Layers => "edge_layers",
             };
-            Ok((placed.body, construction, bound))
+            Ok((placed.body, construction, bound, crate::ContactBounds::summarize(&records)))
         }
     }
 }

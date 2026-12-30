@@ -1,0 +1,136 @@
+{
+  "omitted": [],
+  "path": null,
+  "script": {
+    "about": {
+      "design": "tube_on_plate_0",
+      "format": "solidcraft/90",
+      "replay": "solidcraft-cli eval script.json (timeline.add steps need a build that reads this design format)",
+      "version": "0.63.0"
+    },
+    "commands": [
+      {
+        "command": "timeline.add",
+        "params": {
+          "feature": {
+            "body_names": [
+              "Body1"
+            ],
+            "corner": [
+              -40.0,
+              -8.0,
+              0.0
+            ],
+            "height": "16",
+            "id": 1,
+            "length": "140",
+            "name": "F1",
+            "operation": "new_body",
+            "param_names": [
+              "d1",
+              "d2",
+              "d3"
+            ],
+            "suppressed": false,
+            "type": "box",
+            "width": "73"
+          }
+        }
+      },
+      {
+        "command": "timeline.add",
+        "params": {
+          "feature": {
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "base": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "body_names": [
+              "Body1"
+            ],
+            "height": "63",
+            "id": 2,
+            "name": "F2",
+            "operation": "join",
+            "param_names": [
+              "d4",
+              "d5"
+            ],
+            "radius": "37.5",
+            "suppressed": false,
+            "type": "cylinder"
+          }
+        }
+      },
+      {
+        "command": "timeline.add",
+        "params": {
+          "feature": {
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "base": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "body_names": [
+              "Body1"
+            ],
+            "height": "63",
+            "id": 3,
+            "name": "F3",
+            "operation": "cut",
+            "param_names": [
+              "d6",
+              "d7"
+            ],
+            "radius": "25",
+            "suppressed": false,
+            "type": "cylinder"
+          }
+        }
+      },
+      {
+        "command": "timeline.add",
+        "params": {
+          "feature": {
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "base": [
+              75.0,
+              40.0,
+              0.0
+            ],
+            "body_names": [
+              "Body1"
+            ],
+            "height": "16",
+            "id": 4,
+            "name": "F4",
+            "operation": "cut",
+            "param_names": [
+              "d8",
+              "d9"
+            ],
+            "radius": "11",
+            "suppressed": false,
+            "type": "cylinder"
+          }
+        }
+      }
+    ]
+  },
+  "steps": 4
+}
