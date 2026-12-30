@@ -1388,7 +1388,9 @@ fn iga_native_round_wall_pullback_keeps_probes_out_of_the_void() {
     assert_eq!(r["surface_readings"]["displacement_only"], 0);
     let readings = r["points"].as_array().unwrap();
     assert_eq!(readings.len(), at.len());
-    for pair in readings.chunks_exact(2) {
+    let (pairs, leftover) = readings.as_chunks::<2>();
+    assert!(leftover.is_empty());
+    for pair in pairs {
         assert!(pair[0]["displacement"].is_array() && pair[0]["stress"].is_array(), "{pair:?}");
         assert!(pair[1]["displacement"].is_null() && pair[1]["stress"].is_null(), "{pair:?}");
     }

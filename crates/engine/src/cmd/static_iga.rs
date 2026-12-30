@@ -84,10 +84,10 @@ impl Session {
             return Err(refused("IGA requires a design with one solid body".into()));
         };
         fieldcraft_model::progress::check()?;
-        if let Ok(guard) = self.iga_wall.lock() {
-            if let Some(hit) = guard.as_ref().filter(|hit| hit.tolerance == tolerance && hit.design.is(Some(design))) {
-                return Ok(hit.surface.clone());
-            }
+        if let Ok(guard) = self.iga_wall.lock()
+            && let Some(hit) = guard.as_ref().filter(|hit| hit.tolerance == tolerance && hit.design.is(Some(design)))
+        {
+            return Ok(hit.surface.clone());
         }
         // Never hold the session lock while meshing. Concurrent misses can
         // compute independently. Each caller returns its own matching result.
