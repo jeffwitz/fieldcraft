@@ -1,7 +1,7 @@
 # Static analysis on spline volumes
 
 Experimental fork of FieldCraft 0.11.0 at e0652cf. The IGA adapter lives in the personal fork. The spline solver stays in
-[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/70cfb29a8531a78fd2f847eaf475e15bb7b2247b/tools/column-elasticity).
+[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/c3c4a5bbc5747f1556bd104e43be9a49a0ec1b96/tools/column-elasticity).
 
 ## Build in a fresh directory
 
@@ -282,8 +282,15 @@ the trivariate body against its B-rep and resolve the selected faces.
    solid section and active conditions when changing the analysis method.
 3. Create a static step. **Mesh → IGA** selects IGA with minimum degree three.
    Each direction retains any higher native degree through eight. Edit knot
-   spacing in the display length unit. Blank uses the diagonal divided by
-   24. **Uniform** works with any supported load. **At loaded steps**
+   spacing in the display length unit. Blank starts at the diagonal divided
+   by 24. For native volumes the solver estimates the matrix size from
+   overlapping spline supports. Automatic sizing doubles this spacing
+   while the estimate reaches the sparse block budget and a base grid
+   can be coarsened. The result reports the actual spacing and warns if
+   it changed. Prescribed spacing is never coarsened. A grid with too
+   many independent interior pairs is refused before the solve.
+   Verify convergence even if the automatic size fits.
+   **Uniform** works with any supported load. **At loaded steps**
    grades towards an inner corner below a loaded upper level. The same
    settings are in **Steps → Edit → Static solver**. On a multi-step
    model select the step explicitly. The saved method controls Solve.
@@ -298,7 +305,7 @@ the trivariate body against its B-rep and resolve the selected faces.
 ### Sending updates from SolidCraft
 
 Start the paired launcher from the kernel's
-[design handoff](https://github.com/jeffwitz/SolidCraftTrivariate/blob/70cfb29a8531a78fd2f847eaf475e15bb7b2247b/docs/capabilities/fieldcraft-handoff.md).
+[design handoff](https://github.com/jeffwitz/SolidCraftTrivariate/blob/c3c4a5bbc5747f1556bd104e43be9a49a0ec1b96/docs/capabilities/fieldcraft-handoff.md).
 In **Model** choose **FieldCraft** to open the first study. Define its
 conditions in FieldCraft using the normal face sets. After editing a
 dimension in SolidCraft, send the design again. The same window opens

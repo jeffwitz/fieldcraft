@@ -19,7 +19,7 @@ use crate::{CommandKind, CommandSpec, Result, Session, StepResult};
 pub const STATIC_IGA: CommandSpec = CommandSpec {
     id: "solve.static.iga",
     label: "Solve Static IGA",
-    params: r#"{"step": "Load", "body": "Bracket", "spacing": 4.0, "resolve": "uniform", "tolerance": 0.005, "at": [[0, 0, 0]]} — solves a linear static step (the only one when `step` is left out) for one body of the open design (the only one when `body` is left out) with no mesh, on the spline volumes the design's own features make: at least cubic in displacement, with knots `spacing` apart (a twenty-fourth of the bounding-box diagonal when left out). Set `resolve` to `"clamps"` at fixed face edges, `"reentrant"` at inside corners, `"edges"` for both or `"steps"` at a loaded shoulder. Use `"native_loads"` to refine the edges of pressure, traction and force selections on native volumes. The material, the step, its supports and its loads are the model's, as solve.static.grid reads them. Native volumes accept complete analytic faces from the design, including cylindrical, conical, spherical and toroidal finishes. Column volumes accept horizontal or vertical planes or axial cylinders. Fixed supports, axis components, planar symmetry, frictionless planes, pressure, traction, total force and gravity are supported. Native volumes (native_uniform, native_clamps or native_edges, also uniform or clamps on transverse tools or supported terminal finishes) accept prescribed Cartesian translations on each support face. Loaded-step grading requires upper caps at one elevation. `tolerance` is that of the triangles the result is drawn on. Returns the `volumes`, the `unknowns`, the largest displacement and von Mises stress with where they are, the reaction of every supported face, the applied and reaction totals, the `volume`, the strain energy and the `points` read. The result is kept as the step's: the results display draws it, and solve.probe, results.reactions and results.export.csv read it; live spline probes require solving the active study"#,
+    params: r#"{"step": "Load", "body": "Bracket", "spacing": 4.0, "resolve": "uniform", "tolerance": 0.005, "at": [[0, 0, 0]]} — solves a linear static step (the only one when `step` is left out) for one body of the open design (the only one when `body` is left out) with no mesh, on the spline volumes the design's own features make: at least cubic in displacement, with knots `spacing` apart (automatic sizing starts at a twenty-fourth of the bounding-box diagonal and doubles the spacing when the native grid estimate reaches the sparse assembly budget). Set `resolve` to `"clamps"` at fixed face edges, `"reentrant"` at inside corners, `"edges"` for both or `"steps"` at a loaded shoulder. Use `"native_loads"` to refine the edges of pressure, traction and force selections on native volumes. The material, the step, its supports and its loads are the model's, as solve.static.grid reads them. Native volumes accept complete analytic faces from the design, including cylindrical, conical, spherical and toroidal finishes. Column volumes accept horizontal or vertical planes or axial cylinders. Fixed supports, axis components, planar symmetry, frictionless planes, pressure, traction, total force and gravity are supported. Native volumes (native_uniform, native_clamps or native_edges, also uniform or clamps on transverse tools or supported terminal finishes) accept prescribed Cartesian translations on each support face. Loaded-step grading requires upper caps at one elevation. `tolerance` is that of the triangles the result is drawn on. Returns the `volumes`, the `unknowns`, the largest displacement and von Mises stress with where they are, the reaction of every supported face, the applied and reaction totals, the `volume`, the strain energy and the `points` read. The result is kept as the step's: the results display draws it, and solve.probe, results.reactions and results.export.csv read it; live spline probes require solving the active study"#,
     form: Some(super::forms::SOLVE_STATIC_IGA),
     kind: CommandKind::Model,
     requires: &[Requirement::IgaSource, Requirement::Material, Requirement::Section, Requirement::Step],
@@ -179,7 +179,8 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
         return Ok(None);
     }
     let diagonal = crate::units::geometry_length(shape.size()?);
-    let spacing = length_in(s, p, "spacing", (1e-3, 1.0), diagonal)?.unwrap_or(RELATIVE_SPACING * diagonal);
+    let requested = length_in(s, p, "spacing", (1e-3, 1.0), diagonal)?;
+    let spacing = requested.unwrap_or(RELATIVE_SPACING * diagonal);
     let history = design.history_script()?;
     let native = fieldcraft_iga_step::uses_parents(&history, resolve)?;
     let options = Options::new(spacing);
@@ -219,7 +220,8 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
     warnings.push("The project keeps IGA settings only. Run Solve again after reopening to display the fields.".into());
     warnings.push("IGA surface stresses are sampled. A peak at a sharp edge or the boundary of a clamp may grow under refinement, even with a fillet. Compare probes at fixed distances.".into());
     fieldcraft_model::progress::check()?;
-    let solved = fieldcraft_iga_step::solve(&Problem {
+    let solver = if requested.is_none() { fieldcraft_iga_step::solve_automatic } else { fieldcraft_iga_step::solve };
+    let solved = solver(&Problem {
         host_volume: measured.volume * 1e-9,
         host_bounds: [measured.bbox_min, measured.bbox_max].map(|p| p.map(crate::units::geometry_length)),
         part: &part,
@@ -232,6 +234,13 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
         tolerance,
         at: &at,
     })?;
+    if spacing != solved.spacing {
+        warnings.push(format!(
+            "Automatic IGA spacing increased by a factor of {} to fit the estimated sparse matrix budget. Check convergence before using stress peaks.",
+            solved.spacing / spacing
+        ));
+    }
+    let spacing = solved.spacing;
     let vertices = solved.native.parent_vertices();
     let ranges = solved.native.parent_ranges();
     let degrees = ranges.map_or([fieldcraft_iga_step::DEGREE; 2], |(degrees, _)| degrees);
@@ -311,6 +320,7 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
         "degree_range": degrees,
         "gauss_order_range": ranges.map(|(_,orders)|orders),
         "spacing": spacing,
+        "automatic_spacing": requested.is_none(),
         "resolve": resolve,
         "tolerance": tolerance,
         "samples": solved.sampled.points.len(),

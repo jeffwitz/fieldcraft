@@ -516,6 +516,27 @@ fn check_native_balance(s: &mut Session, volume: f64, expected: [f64; 3]) {
 }
 
 #[test]
+fn iga_native_spacing_obeys_the_saved_choice() {
+    let (_dir, mut s) = block(MM);
+    native_load_step(&mut s, "Block", "F1:-x", "F1:-y");
+    s.execute("mesh.iga", &json!({"step":"Combined","resolve":"native_uniform","spacing":1})).unwrap();
+    let before = json!(s.model.steps());
+    let n = s.journal.len();
+    let err = s.execute("solve.run", &json!({})).unwrap_err();
+    assert!(err.to_string().contains("stiffness blocks"), "{err}");
+    assert_eq!(json!(s.model.steps()), before);
+    assert_eq!(s.journal.len(), n);
+    s.execute("mesh.iga", &json!({"step":"Combined","resolve":"native_uniform"})).unwrap();
+    let automatic = json!(s.model.steps());
+    let result = s.execute("solve.run", &json!({})).unwrap();
+    let summary = &result["steps"][0]["summary"];
+    assert_eq!(summary["automatic_spacing"], true);
+    let expected = (101.6_f64.powi(2) + 50.8_f64.powi(2) + 25.4_f64.powi(2)).sqrt() / 24.;
+    assert!((summary["spacing"].as_f64().unwrap() - expected).abs() < 1e-8, "{summary}");
+    assert_eq!(json!(s.model.steps()), automatic);
+}
+
+#[test]
 fn iga_native_load_sets_and_activation() {
     let (_dir, mut s) = block(MM);
     native_load_step(&mut s, "Block", "F1:-x", "F1:-y");
@@ -528,6 +549,8 @@ fn iga_native_load_sets_and_activation() {
     s.execute("model.step.edit", &json!({"name":"Combined","loads":["Weight"]})).unwrap();
     let direct = s.execute("solve.static.iga", &json!({"step":"Combined","spacing":40,"resolve":"native_uniform"})).unwrap();
     assert_eq!(direct["volume_solver"], "parents");
+    assert_eq!(direct["automatic_spacing"], false);
+    assert!((direct["spacing"].as_f64().unwrap() - 40.).abs() < 1e-8);
     assert!((direct["applied_total"][2].as_f64().unwrap() - weight).abs() < 1e-8);
 }
 

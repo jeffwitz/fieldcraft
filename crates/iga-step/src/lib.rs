@@ -18,7 +18,7 @@ use fieldcraft_model::{short, steps::Grading};
 
 const MM: f64 = 1e-3;
 const MPA: f64 = 1e6;
-/// The spacing of the spline knots when none is given, as a part of the body's diagonal.
+/// Initial automatic spacing as a fraction of the body's diagonal.
 pub const RELATIVE_SPACING: f64 = 1.0 / 24.0;
 /// The degree of the displacement splines.
 pub const DEGREE: usize = 3;
@@ -145,6 +145,8 @@ impl NativeField {
     }
 }
 pub struct Solved {
+    /// Actual sizing input in metres, including any automatic adjustment.
+    pub spacing: f64,
     pub construction: &'static str,
     pub profile_bound_mm: Option<String>,
     pub native: NativeField,
@@ -261,8 +263,18 @@ pub fn check_selections(part: &Part, supports: &[Support], loads: &[Vec<Load>], 
 
 /// Solves one body.
 pub fn solve(problem: &Problem) -> Result<Solved> {
+    solve_sized(problem, false)
+}
+
+/// Start at the default spacing and let native volumes size the field
+/// within the sparse assembly budget. Explicit spacing never enters here.
+pub fn solve_automatic(problem: &Problem) -> Result<Solved> {
+    solve_sized(problem, true)
+}
+
+fn solve_sized(problem: &Problem, automatic: bool) -> Result<Solved> {
     let Problem { part, material, .. } = *problem;
-    if let Some(result) = rounded::try_solve(problem)? {
+    if let Some(result) = rounded::try_solve(problem, automatic)? {
         return Ok(result);
     }
     let volumes = Volumes::build(problem.history).map_err(|e| {
@@ -393,6 +405,7 @@ fn finish(
     let point_faces = sampled.point_faces();
     let (max_von_mises, max_displacement) = peaks(&sampled, &point_faces);
     Ok(Solved {
+        spacing: problem.spacing,
         construction: "columns",
         profile_bound_mm: None,
         volumes,

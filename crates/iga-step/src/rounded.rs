@@ -304,7 +304,7 @@ fn check_integrals(study: &parents::Study, g: &Geometry, field: &parents::Field)
     Ok(())
 }
 
-pub(super) fn try_solve(p: &Problem) -> Result<Option<Solved>> {
+pub(super) fn try_solve(p: &Problem, automatic: bool) -> Result<Option<Solved>> {
     let Some((source, edit)) = parent_operations(p.history, p.resolve)? else {
         return Ok(None);
     };
@@ -327,7 +327,14 @@ pub(super) fn try_solve(p: &Problem) -> Result<Option<Solved>> {
     };
     let problem = study(p, &groups, depth)?;
     let values: Vec<_> = p.supports.iter().map(|bc| std::array::from_fn(|i| bc.fixed[i].then_some(bc.value[i] / MM))).collect();
-    let field = parents::solve_targeted(&body, &problem, &values, target).map_err(|e| refused(e.to_string()))?;
+    let (field, spacing) = if automatic {
+        parents::solve_automatic(&body, &problem, &values, target)
+    } else {
+        parents::solve_targeted(&body, &problem, &values, target).map(|field| (field, problem.spacing))
+    }
+    .map_err(|e| refused(e.to_string()))?;
+    let sized = Problem { spacing: if spacing == problem.spacing { p.spacing } else { spacing * MM }, ..*p };
+    let p = &sized;
     check_integrals(&problem, &geometry, &field)?;
     let bindings = transfer::bind(p, &geometry, &field, groups)?;
     let peak = field.exterior_displacement().map_err(|e| refused(e.to_string()))?;
@@ -343,7 +350,7 @@ pub(super) fn try_solve(p: &Problem) -> Result<Option<Solved>> {
         field.applied,
         field.reaction,
         reactions,
-        Live::Parents(Solution { geometry, field, bindings, travel, spacing: problem.spacing }),
+        Live::Parents(Solution { geometry, field, bindings, travel, spacing }),
     )?;
     result.construction = route;
     result.profile_bound_mm = bound;
