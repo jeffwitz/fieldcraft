@@ -1434,3 +1434,38 @@ fn iga_native_tangent_wall_covers_display_without_extending_the_solid() {
     assert_eq!(points.as_array().unwrap().len(), 2);
     assert!(points[1]["displacement"].is_null() && points[1]["stress"].is_null());
 }
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn iga_finished_reentrant_edges() {
+    for (input, sharp) in [
+        (include_str!("../../tests/data/y_marche_aretes_verticales_R3.json"), true),
+        (include_str!("../../tests/data/g_nervure_pied_R1.json"), true),
+        (include_str!("../../tests/data/y_trois_chanfreins_un_coin.json"), false),
+    ] {
+        let design_input: Value = serde_json::from_str(input).unwrap();
+        let (_dir, mut s) = design(design_input["script"]["commands"].clone());
+        native_load_step(&mut s, "Body1", "F1:-z", "F1:-y");
+        s.execute("model.step.edit", &json!({"name":"Combined","loads":["PX"],"boundary_conditions":["HoldX"]})).unwrap();
+        let mut run = |resolve: &str| {
+            s.execute("mesh.iga", &json!({"step":"Combined","spacing":12,"resolve":resolve})).unwrap();
+            let reply = s.execute("solve.run", &json!({})).unwrap();
+            let r = &reply["steps"][0]["summary"];
+            let n = r["unknowns"].as_u64().unwrap();
+            let energy = r["strain_energy"].as_f64().unwrap();
+            let warned = r["warnings"].to_string().contains("added no knots");
+            eprintln!("{resolve}: {n} unknowns, energy {energy}, warning {warned}");
+            (n, energy, warned)
+        };
+        let (n, energy, warned) = run("native_clamps");
+        assert!(!warned);
+        let (m, refined, redundant) = run("native_edges");
+        assert_eq!(redundant, !sharp);
+        if sharp {
+            assert!(m > n && refined > energy);
+        } else {
+            assert_eq!(m, n);
+            assert!((refined - energy).abs() < 1e-8 * energy);
+        }
+    }
+}

@@ -234,6 +234,11 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
         tolerance,
         at: &at,
     })?;
+    if solved.native.redundant_edges() {
+        warnings.push(
+            "Reentrant edge grading added no knots beyond clamp grading at this spacing. Check the sharp edges and compare a finer solution.".into(),
+        );
+    }
     if spacing != solved.spacing {
         warnings.push(format!(
             "Automatic IGA spacing increased by a factor of {} to fit the estimated sparse matrix budget. Check convergence before using stress peaks.",

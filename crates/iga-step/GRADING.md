@@ -143,3 +143,11 @@ remain sensitive to resolution.
 At least one surface load is required. Gravity can accompany it. For
 gravity alone use the uniform or support options. Use this fork to
 reopen a study saved with this additional grading choice.
+
+## Native edge grading
+
+The native_edges option includes sharp inward edges remaining after a
+finish, in addition to partial-contact shoulders. The command warns when
+its final knot vectors match native_clamps at the same actual spacing.
+This can also occur on a convex body or when the supports already grade
+every detected station. Neither outcome certifies stress convergence.
