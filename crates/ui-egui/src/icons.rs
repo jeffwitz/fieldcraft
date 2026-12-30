@@ -96,6 +96,8 @@ pub const ALIASES: &[(&str, &str, &str)] = &[
     ("model.cyclic_symmetry.create", "pattern_circ", ""),
     ("model.material.library.add", "library", ACCENT),
     ("solve.history", "timeline_1d", ACCENT),
+    ("mesh.hex.native", "bounding_solid", ACCENT),
+    ("results.iga.faces", "select_faces_edges", ACCENT),
     ("mesh.seed.face", "surface", ACCENT),
     ("mesh.size.growth", "measure", ACCENT),
     ("mesh.check.duplicates", "interference", ACCENT),

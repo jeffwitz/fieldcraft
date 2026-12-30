@@ -1833,10 +1833,14 @@ impl ModelApp {
     }
 
     pub fn set_status(&mut self, text: impl Into<String>, error: bool) {
-        let text = text.into();
+        let mut text = text.into();
         if error {
             log::warn!("{text}");
             self.last_error = Some(text.clone());
+            // Keep the full diagnostic above, including each reason for a refusal.
+            if text.contains('\n') {
+                text = text.lines().collect::<Vec<_>>().join(" · ");
+            }
         }
         self.status = Some(Status { text, error, warning: false, feed: None, at: self.now });
     }

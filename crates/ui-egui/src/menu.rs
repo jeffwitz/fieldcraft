@@ -1214,7 +1214,7 @@ mod tests {
     }
 
     /// The window a hover test draws, tall enough for the whole results panel.
-    const SCREEN: egui::Vec2 = egui::vec2(1400.0, 1000.0);
+    const SCREEN: egui::Vec2 = egui::vec2(1400.0, 1600.0);
 
     /// One frame of the whole window with `events`, with AccessKit on: every hover text the
     /// frame drew, as the descriptions the kit gives each widget's accessibility node, and the
