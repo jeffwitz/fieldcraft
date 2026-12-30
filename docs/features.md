@@ -43,7 +43,7 @@ the control channel and AI agents over MCP (docs/mcp.md) run the same commands.
 |---|---|---|---|
 | Volume | Hex Mesh — Structured hex mesh of a body: automatic, or extruded, swept, revolved, mapped or decomposed (the Method drop-down) | ready | `mesh.hex.generate`, (`mesh.hex.mapped`), (`mesh.hex.detect`), (`mesh.hex.extrude`), (`mesh.hex.sweep`) |
 | Volume | Trivariate Hex20 — Conforming Hex20 from a single constructive design. Keeps geometry face sets. | ready | `mesh.hex.native` |
-| Volume | IGA Mesh — Select cubic IGA for a static step and set knot spacing and grading. Solve builds the spans. | ready | `mesh.iga` |
+| Volume | IGA Mesh — Select IGA for a static step and set knot spacing and grading. Solve builds the spans. | ready | `mesh.iga` |
 | Volume | Tet Mesh — Generate Tet4 or Tet10 meshes with automatic or independent boundaries, or require shared Tet4 faces on selected planar CAD interfaces | ready | `mesh.tet.generate` |
 | Volume | Partitioned Mesh — One mesh of a partitioned part, a method per cell (hex, tet, or all hex as conforming blocks); cells joined across partitions, tet cells to hex cells through conforming pyramids | ready | `mesh.cells`, (`mesh.hex.blocks`) |
 | Volume | Octree Hex — Unstructured all-hex mesh of any part: adaptive grid, boundary layers on every sharp edge, untangled and proven valid | ready | `mesh.hex.octree` |

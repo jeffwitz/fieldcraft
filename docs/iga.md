@@ -447,6 +447,24 @@ At least one surface load is required. Gravity can accompany it. For
 gravity alone use the uniform or support options. Use this fork to
 reopen a study saved with this additional grading choice.
 
+### Reading across an interface
+
+A path and its reverse visit the same physical stations, in opposite
+order. The common path utility removes consecutive duplicate vertices,
+orders the walk before accumulating lengths and mirrors retraced paths.
+Distances still start at the supplied first point. Constant coordinates
+and the two given endpoints are preserved. No new geometric tolerance
+is involved.
+
+An IGA path queries the native solution in the reference solid. Where
+displacement traces meet continuously their gradients can differ. A
+stress at that location comes from one inverse address. Reversing the
+path must not switch sides because of rounding in the station positions.
+To inspect the jump itself, evaluate at two distinct positions just
+inside the two neighbouring volumes. A singular vertex or a gap can
+still have no stress reading. The station rule leaves the displacement
+basis, assembly, support constraints and actual jump unchanged.
+
 ### Boundary readings
 
 The display samples the tessellated design with its own chord envelope.

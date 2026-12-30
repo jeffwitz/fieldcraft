@@ -1039,6 +1039,22 @@ fn iga_native_runouts_and_meeting_bands() {
         assert!((r["reaction_total"][0].as_f64().unwrap() - area).abs() < 1e-5, "{r}");
         assert!((r["volume"].as_f64().unwrap() - volume).abs() < 1e-4, "{r}");
         assert!(r["strain_energy"].as_f64().unwrap() > 0.);
+        // Reversing the path must reverse its readings, including visits
+        // to an interface and the gaps on both sides of the design.
+        let ends = [[-1., 5., 4.], [81., 5., 4.]];
+        for field in ["displacement_x", "von_mises"] {
+            let mut query =
+                |line: [[f64; 3]; 2]| s.execute("results.path", &json!({"step":"Combined","points":line,"samples":83,"field":field})).unwrap();
+            let f = query(ends);
+            let b = query([ends[1], ends[0]]);
+            assert_eq!(f["evaluation"], "native_iga");
+            let values = f["values"].as_array().unwrap();
+            assert!(values.iter().any(Value::is_number));
+            assert!(values.first().unwrap().is_null() && values.last().unwrap().is_null());
+            for key in ["xyz", "values"] {
+                assert!(f[key].as_array().unwrap().iter().eq(b[key].as_array().unwrap().iter().rev()));
+            }
+        }
         for face in ["F1:-z", "F1:+x"] {
             let map = s.execute("results.iga.faces", &json!({"step":"Combined","face":face})).unwrap();
             assert!(map["faces"][0]["spans"].as_u64().unwrap() > 0);
