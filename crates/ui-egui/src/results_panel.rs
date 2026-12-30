@@ -1710,6 +1710,19 @@ fn iga_face_map(ui: &mut egui::Ui, plot: &Plot) {
         let range = |[a, b]: [usize; 2]| if a == b { a.to_string() } else { format!("{a}–{b}") };
         kit::status_line(ui, &format!("Spline degree {} · Gauss order {}", range(degrees), range(orders)), kit::StatusTone::Dim);
     }
+    if let Some(t) = native.exterior_travel() {
+        let length = |v| with_unit(number(shown_in(Quantity::Length, v, &plot.units)), unit_of(Quantity::Length, &plot.units).as_deref());
+        let title = if t.complete { "Max |u| on exterior" } else { "Largest |u| found" };
+        kit::status_line(ui, &format!("{title} {}", length(t.value)), kit::StatusTone::Dim);
+        if !t.complete {
+            kit::status_line(ui, &format!("Search gap {:.2e}", t.relative_gap), kit::StatusTone::Dim);
+        }
+        let coords = fieldcraft_engine::results::shown_all(Quantity::Length, t.at, &plot.units);
+        let unit = unit_of(Quantity::Length, &plot.units);
+        let witness = format!("At {}", with_unit(components(&coords, 0.), unit.as_deref()));
+        kit::text(ui, &witness, kit::Text::Cell).backing_on_hover_text(&witness);
+        kit::status_line(ui, "Colour limits use display samples.", kit::StatusTone::Dim);
+    }
     // A long generated face name must not hide the role or the trace
     // counts in a narrow side panel. Preserve the full selection on hover.
     for b in links {

@@ -19,6 +19,7 @@ pub(super) struct Solution {
     geometry: Geometry,
     pub field: parents::Field,
     pub bindings: Vec<Binding>,
+    pub travel: SurfaceTravel,
     pub spacing: f64,
 }
 
@@ -34,38 +35,65 @@ impl Solution {
 // Filter by persistent identity first. Resolve fragments by oriented surface
 // witnesses, then compare the integrated area, vector area and first moment.
 type Facet = [[f64; 3]; 3];
-fn regions(p: &Problem, g: &Geometry, tag: u32, candidates: &BTreeSet<usize>, facets: &[Facet]) -> Result<BTreeSet<usize>> {
+mod continuations;
+use continuations::Continuations;
+
+fn regions(
+    p: &Problem,
+    g: &Geometry,
+    tag: u32,
+    candidates: &BTreeSet<usize>,
+    facets: &[Facet],
+    continuations: &mut Continuations<'_>,
+) -> Result<BTreeSet<usize>> {
     use verify::{cross, dot, norm, sub};
-    let mut ids = BTreeSet::new();
-    let mut area = 0.;
-    let mut vector = [0.; 3];
-    let mut first = [0.; 3];
-    let plane = p.part.plane_normal(tag);
-    for &i in candidates {
-        let face = g.faces.get(i).ok_or_else(|| refused("missing design region"))?;
-        if face.samples.is_empty()
-            || !face.samples.iter().all(|&(at, n)| {
-                // A tiny cylinder strip at a floor can pass the distance
-                // test. A plane also fixes the direction of every witness.
-                if plane.is_some_and(|axis| norm(cross(axis, n)) > SAME_AREA * norm(axis) * norm(n)) {
+    let surface = verify::Support::of(p.part, tag);
+    let belongs = |i: usize, donor: bool| {
+        let Some(face) = g.faces.get(i) else { return false };
+        !face.samples.is_empty()
+            && face.samples.iter().all(|&(at, n)| {
+                let x = at.map(|d| d * MM);
+                if !surface.matches(x, n) {
                     return false;
                 }
-                let x = at.map(|d| d * MM);
-                facets
-                    .iter()
-                    .any(|&[a, b, c]| dot(n, cross(sub(b, a), sub(c, a))) > 0. && norm(sub(x, closest_on_triangle(x, a, b, c))) <= 4. * p.tolerance)
+                facets.iter().any(|&tri| {
+                    let [a, b, c] = tri;
+                    dot(n, cross(sub(b, a), sub(c, a))) > 0.
+                        && norm(sub(x, closest_on_triangle(x, a, b, c))) <= 4. * p.tolerance
+                        && (!donor || continuations::inside(x, tri))
+                })
             })
-        {
-            continue;
+    };
+    if candidates.iter().any(|&i| i >= g.faces.len()) {
+        return Err(refused("missing design region"));
+    }
+    let mut ids = candidates.iter().copied().filter(|&i| belongs(i, false)).collect::<BTreeSet<_>>();
+    let check = |ids: &BTreeSet<usize>| {
+        let mut area = 0.;
+        let mut vector = [0.; 3];
+        let mut first = [0.; 3];
+        for &i in ids {
+            let face = &g.faces[i];
+            area += face.area * MM.powi(2);
+            for j in 0..3 {
+                vector[j] += face.vector[j] * MM.powi(2);
+                first[j] += face.first[j] * MM.powi(3);
+            }
         }
-        ids.insert(i);
-        area += face.area * MM.powi(2);
-        for j in 0..3 {
-            vector[j] += face.vector[j] * MM.powi(2);
-            first[j] += face.first[j] * MM.powi(3);
+        (area, verify::compare_facets(p, tag, area, vector, first, facets.iter().copied()))
+    };
+    let (area, result) = check(&ids);
+    // The initial named fragments must themselves be inside the trim.
+    // A very narrow adjacent strip inside the distance envelope is not a seed.
+    if result.is_err() && surface.is_plane() && area > 0. && area < p.part.area(tag).0 && ids.iter().all(|&i| belongs(i, true)) {
+        let before = ids.len();
+        continuations.extend(&mut ids, |i| belongs(i, true))?;
+        if ids.len() != before {
+            check(&ids).1?;
+            return Ok(ids);
         }
     }
-    verify::compare_facets(p, tag, area, vector, first, facets.iter().copied())?;
+    result?;
     Ok(ids)
 }
 
@@ -105,11 +133,12 @@ fn selected(p: &Problem, body: &WideNurbsBody, geometry: &Geometry, tags: BTreeS
         }
     }
     let owners = owners(body);
+    let mut continuations = Continuations::new(body);
     for tag in tags {
         let op = owner(p.part, tag)?;
         let candidates = owners.get(op.as_str()).ok_or_else(|| refused(format!("face {} has no native owner", p.part.face_name(tag))))?;
         let triangles = facets.get(&tag).ok_or_else(|| refused("selected face has no surface facets"))?;
-        let ids = regions(p, geometry, tag, candidates, triangles)?;
+        let ids = regions(p, geometry, tag, candidates, triangles, &mut continuations)?;
         if !ids.is_disjoint(&owned) {
             return Err(refused("multiple face owners for a native boundary"));
         }
@@ -296,6 +325,8 @@ pub(super) fn try_solve(p: &Problem) -> Result<Option<Solved>> {
     let field = parents::solve_graded(&body, &problem, &values, shoulders).map_err(|e| refused(e.to_string()))?;
     check_integrals(&problem, &geometry, &field)?;
     let bindings = transfer::bind(p, &geometry, &field, groups)?;
+    let peak = field.exterior_displacement().map_err(|e| refused(e.to_string()))?;
+    let travel = travel(p, &body, &geometry, &bindings, peak);
     let reactions = p.supports.iter().map(|bc| bc.face).zip(field.reactions.iter().copied()).collect();
     let mut result = finish(
         p,
@@ -307,11 +338,42 @@ pub(super) fn try_solve(p: &Problem) -> Result<Option<Solved>> {
         field.applied,
         field.reaction,
         reactions,
-        Live::Parents(Solution { geometry, field, bindings, spacing: problem.spacing }),
+        Live::Parents(Solution { geometry, field, bindings, travel, spacing: problem.spacing }),
     )?;
     result.construction = route;
     result.profile_bound_mm = bound;
     Ok(Some(result))
+}
+
+fn travel(p: &Problem, body: &WideNurbsBody, g: &Geometry, bindings: &[Binding], peak: parents::BoundaryPeak) -> SurfaceTravel {
+    // A vertex alone does not identify a face. Reuse an audited trace or
+    // verify the complete owner face of the winning window. A region can
+    // cross an unselected host seam. In that case keep the native address.
+    let region = peak.region;
+    let face = bindings.iter().find(|f| f.regions.contains(&region)).map(|f| f.tag).or_else(|| {
+        let map = owners(body);
+        let tags = p.part.surface().tri_face().iter().copied().collect::<BTreeSet<_>>();
+        let mut matches = tags.into_iter().filter(|&tag| {
+            let Ok(op) = owner(p.part, tag) else { return false };
+            map.get(op.as_str()).is_some_and(|ids| ids.contains(&region))
+                && selected(p, body, g, BTreeSet::from([tag])).is_ok_and(|set| set[&tag].contains(&region))
+        });
+        let tag = matches.next()?;
+        matches.next().is_none().then_some(tag)
+    });
+    SurfaceTravel {
+        value: peak.value * MM,
+        at: peak.position.map(|x| x * MM),
+        displacement: peak.displacement.map(|x| x * MM),
+        face,
+        parent: peak.parent,
+        region,
+        uvw: peak.uvw,
+        upper_estimate: peak.upper_estimate * MM,
+        relative_gap: peak.relative_gap(),
+        complete: peak.complete(),
+        subdivisions: peak.subdivisions,
+    }
 }
 
 fn construct(p: &Problem, source: Json, edit: Option<FloorRound>, tags: &BTreeSet<u32>) -> Result<(WideNurbsBody, &'static str, Option<String>)> {

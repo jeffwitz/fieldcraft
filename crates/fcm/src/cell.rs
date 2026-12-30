@@ -177,6 +177,14 @@ impl Curved {
     /// no normal (on its axis, at a sphere's centre, on a torus's ring) or is given by numbers
     /// that are none, or so large that their squares are.
     pub(crate) fn normal(&self, x: [f64; 3], facet: [f64; 3]) -> [f64; 3] {
+        self.normal_direction(x).map_or(facet, |normal| if dot(normal, facet) < 0.0 { normal.map(|c| -c) } else { normal })
+    }
+
+    /// Unsigned unit normal at the nearest point of this analytic surface.
+    /// The caller determines material orientation from the actual boundary.
+    /// Unlike using a facet normal as a fallback, this can reject a match at
+    /// an undefined direction (e.g. on a cylinder's axis).
+    pub fn normal_direction(&self, x: [f64; 3]) -> Option<[f64; 3]> {
         // The unit vector from the line through `from` along `axis` out to `x`, and the axis.
         let radial = |from: [f64; 3], axis: [f64; 3]| {
             let axis = unit(axis)?;
@@ -184,7 +192,7 @@ impl Curved {
             let along = dot(to, axis);
             Some((unit([0, 1, 2].map(|i| to[i] - along * axis[i]))?, axis))
         };
-        let normal = match *self {
+        match *self {
             Curved::Cylinder { origin, axis } => radial(origin, axis).map(|(out, _)| out),
             Curved::Sphere { centre } => unit(sub(x, centre)),
             // Out of the cone: the radial direction turned towards the apex by the half angle.
@@ -196,8 +204,7 @@ impl Curved {
             Curved::Torus { centre, axis, major } => {
                 radial(centre, axis).and_then(|(out, _)| unit([0, 1, 2].map(|i| x[i] - centre[i] - major * out[i])))
             }
-        };
-        normal.map_or(facet, |normal| if dot(normal, facet) < 0.0 { normal.map(|c| -c) } else { normal })
+        }
     }
 }
 

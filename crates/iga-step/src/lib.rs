@@ -88,7 +88,33 @@ impl PartialEq for NativeField {
         std::sync::Arc::ptr_eq(&self.0, &other.0)
     }
 }
+/// Largest displacement norm found on the native exterior, in SI.
+/// The upper estimate concerns the discrete spline only. The reported
+/// location is an evaluated point and may be shared by several faces.
+#[derive(Clone, Copy, Debug)]
+pub struct SurfaceTravel {
+    pub value: f64,
+    pub at: [f64; 3],
+    pub displacement: [f64; 3],
+    pub parent: usize,
+    pub region: usize,
+    pub uvw: [f64; 3],
+    pub face: Option<u32>,
+    pub upper_estimate: f64,
+    pub relative_gap: f64,
+    pub complete: bool,
+    pub subdivisions: usize,
+}
+
 impl NativeField {
+    /// Independent of the triangles used for the colour plot.
+    pub fn exterior_travel(&self) -> Option<SurfaceTravel> {
+        match &*self.0 {
+            Live::Parents(f) => Some(f.travel),
+            Live::Columns(_) => None,
+        }
+    }
+
     /// Distinguish the volume solver from the reference column discretization.
     pub fn parent_vertices(&self) -> Option<&[(usize, [f64; 3])]> {
         match &*self.0 {
@@ -135,6 +161,8 @@ pub struct Solved {
     pub point_faces: Vec<Option<u32>>,
     pub points: Vec<Read>,
     pub max_von_mises: Option<Peak>,
+    /// Maximum among display samples. For parent volumes the step reports
+    /// the result of NativeField::exterior_travel separately.
     pub max_displacement: Option<Peak>,
 }
 

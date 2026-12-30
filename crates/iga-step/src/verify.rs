@@ -278,3 +278,93 @@ pub(super) fn apply(problem: &Problem, groups: &BTreeMap<u32, Group>, bc: &mut C
     }
     Ok((expected, size))
 }
+
+/// Analytic support of a named face. A sliver adjoining a sharp edge
+/// can fit inside the chord envelope of both incident surfaces. The
+/// triangulation gives the side of the material, not the exact normal.
+#[derive(Clone, Copy)]
+pub(super) enum Support {
+    Plane(Point),
+    Round(fieldcraft_fcm::Curved),
+    Unknown,
+}
+
+impl Support {
+    pub(super) fn of(part: &Part, tag: u32) -> Self {
+        if let Some(axis) = part.plane_normal(tag) {
+            Self::Plane(axis)
+        } else {
+            part.curved(|face| face == tag).into_iter().next().map_or(Self::Unknown, |(_, c)| Self::Round(c))
+        }
+    }
+
+    pub(super) fn is_plane(self) -> bool {
+        matches!(self, Self::Plane(_))
+    }
+
+    pub(super) fn matches(self, point: Point, native: Point) -> bool {
+        let dir = match self {
+            Self::Plane(n) => Some(n),
+            Self::Round(surface) => surface.normal_direction(point),
+            Self::Unknown => None,
+        };
+        dir.is_some_and(|axis| {
+            let scale = norm(axis) * norm(native);
+            scale.is_finite() && scale > 0. && norm(cross(axis, native)) <= SAME_AREA * scale
+        })
+    }
+}
+
+#[cfg(test)]
+mod directions {
+    use super::*;
+    use fieldcraft_fcm::Curved;
+
+    #[test]
+    fn cylindrical_wall_and_floor_have_one_edge_but_distinct_normals() {
+        let mut seed = 0x126e7_u64;
+        for i in 0..60 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let d = [0.01, 1., 12., 50., 2.][i % 5];
+            let angle = (seed >> 32) as f64 / u32::MAX as f64 * std::f64::consts::TAU;
+            let (s, c) = angle.sin_cos();
+            let permute = |mut a: Point| {
+                a.rotate_left(i % 3);
+                a
+            };
+            let origin = permute([d, -d, 2. * d]);
+            let axis = permute([0., 0., if i % 2 == 0 { 1. } else { -1. }]);
+            let radial = permute([c, s, 0.]);
+            let edge = std::array::from_fn(|k| origin[k] + d * (radial[k] + axis[k]));
+            let wall = Support::Round(Curved::Cylinder { origin, axis });
+            let floor = Support::Plane(axis);
+            for sign in [1., -1.] {
+                let v = radial.map(|x| sign * d * x);
+                assert!(wall.matches(edge, v));
+                assert!(!wall.matches(edge, axis));
+                assert!(floor.matches(edge, axis));
+                assert!(!floor.matches(edge, v));
+            }
+            assert!(!wall.matches(origin, radial));
+            assert!(!wall.matches(edge, [0.; 3]));
+            assert!(!Support::Unknown.matches(edge, axis));
+        }
+    }
+
+    #[test]
+    fn curved_normals_follow_the_analytic_surface_and_reject_undefined_points() {
+        let centre = [0.; 3];
+        let axis = [0., 0., 1.];
+        let sphere = Support::Round(Curved::Sphere { centre });
+        let cone = Support::Round(Curved::Cone { axis, apex: centre, half_angle: std::f64::consts::FRAC_PI_4 });
+        let torus = Support::Round(Curved::Torus { centre, axis, major: 2. });
+        assert!(cone.matches([1., 0., 1.], [1., 0., -1.]));
+        assert!(!cone.matches([1., 0., 1.], [1., 0., 1.]));
+        assert!(sphere.matches([1., 0., 1.], [1., 0., 1.]));
+        assert!(torus.matches([2., 0., 1.], axis));
+        assert!(!torus.matches([2., 0., 1.], [1., 0., 0.]));
+        assert!(!sphere.matches(centre, axis));
+        assert!(!cone.matches(centre, axis));
+        assert!(!torus.matches([2., 0., 0.], axis));
+    }
+}

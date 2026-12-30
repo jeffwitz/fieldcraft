@@ -269,6 +269,32 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
             })
         })
         .collect();
+    let sampled_travel = peak(solved.max_displacement);
+    let maximum = if let Some(t) = solved.native.exterior_travel() {
+        if !t.complete {
+            warnings.push(format!(
+                "The displacement search on exterior spline faces stopped with a relative gap of {:.3e}. The value is an evaluated displacement.",
+                t.relative_gap
+            ));
+        }
+        Some(json!({
+            "method":"native_exterior",
+            "value": t.value,
+            "at": t.at,
+            "displacement": t.displacement,
+            "body":part.name(),
+            "face":t.face.map(|tag|part.face_name(tag)),
+            "parent":t.parent,
+            "region":t.region,
+            "uvw":t.uvw,
+            "upper_estimate":t.upper_estimate,
+            "relative_gap":t.relative_gap,
+            "complete":t.complete,
+            "subdivisions":t.subdivisions
+        }))
+    } else {
+        sampled_travel.clone()
+    };
     let reply = json!({
         "step": step.name,
         "method": "iga", "solved_by": "IGA",
@@ -290,7 +316,8 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
         "samples": solved.sampled.points.len(),
         "unknowns": solved.unknowns,
         "max_von_mises": peak(solved.max_von_mises),
-        "max_displacement": peak(solved.max_displacement),
+        "max_displacement": maximum,
+        "sampled_max_displacement": sampled_travel,
         "applied_total": settled(solved.applied_total, forces),
         "reaction_total": settled(solved.reaction_total, forces),
         "reactions": reactions.iter().map(|r| json!({"body": r.body, "face": r.face, "force": r.force})).collect::<Vec<_>>(),

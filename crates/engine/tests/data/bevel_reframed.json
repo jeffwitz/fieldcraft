@@ -1,0 +1,109 @@
+{
+  "omitted": [],
+  "script": {
+    "commands": [
+      {
+        "command": "timeline.add",
+        "params": {
+          "feature": {
+            "body_names": [
+              "Body1"
+            ],
+            "corner": [
+              -54.0,
+              -198.0,
+              289.0
+            ],
+            "height": "124",
+            "id": 1,
+            "length": "36",
+            "name": "F1",
+            "operation": "new_body",
+            "param_names": [
+              "d1",
+              "d2",
+              "d3"
+            ],
+            "suppressed": false,
+            "type": "box",
+            "width": "176"
+          }
+        }
+      },
+      {
+        "command": "timeline.add",
+        "params": {
+          "feature": {
+            "body_names": [
+              "Body1"
+            ],
+            "corner": [
+              -54.0,
+              -150.0,
+              325.0
+            ],
+            "height": "54",
+            "id": 2,
+            "length": "20",
+            "name": "F2",
+            "operation": "cut",
+            "param_names": [
+              "d4",
+              "d5",
+              "d6"
+            ],
+            "suppressed": false,
+            "type": "box",
+            "width": "76"
+          }
+        }
+      },
+      {
+        "command": "timeline.add",
+        "params": {
+          "feature": {
+            "body": "Body1",
+            "distance": "3.0 mm",
+            "edge_names": [
+              "F2:+z|F2:-y"
+            ],
+            "edge_refs": [
+              {
+                "dir": [
+                  1.0,
+                  0.0,
+                  0.0
+                ],
+                "max": [
+                  -18.0,
+                  -22.0,
+                  413.0
+                ],
+                "min": [
+                  -54.0,
+                  -198.0,
+                  289.0
+                ]
+              }
+            ],
+            "edges": [
+              [
+                -44.0,
+                -150.0,
+                379.0
+              ]
+            ],
+            "id": 3,
+            "name": "Chamfer1",
+            "param_names": [
+              "d7"
+            ],
+            "suppressed": false,
+            "type": "chamfer"
+          }
+        }
+      }
+    ]
+  },
+  "steps": 3
+}

@@ -1162,3 +1162,82 @@ fn iga_native_hydrostatic_runout() {
     }
     assert!(r["max_von_mises"]["value"].as_f64().unwrap() < 1e-6, "{r}");
 }
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn iga_native_merged_coplanar_tool_faces() {
+    // Two rectangular cuts have a common floor and share only part of one
+    // wall. Both host faces keep the first tool's identity. The opposite
+    // return of the second tool must still be independently selectable.
+    let input: Value = serde_json::from_str(include_str!("../../tests/data/poche_L_R1.json")).unwrap();
+    let (_dir, mut s) = design(input["script"]["commands"].clone());
+    native_load_step(&mut s, "Body1", "F1:-z", "F2:-x");
+    let faces = [("Wall", "F2:-x", 2., (40. - 10.) * 5.), ("Return", "F3:+x", 3., (40. - 24.) * 5.), ("Floor", "F2:-z", 1.25, 48. * 12. + 14. * 16.)];
+    for (name, face, pressure, _) in faces {
+        s.execute("model.set.create", &json!({"name":name,"geometry":[{"body":"Body1","face":face}]})).unwrap();
+        s.execute("model.load.create", &json!({"name":format!("Press{name}"),"type":"pressure","set":name,"magnitude":pressure})).unwrap();
+    }
+    let inputs = json!({"name":"Combined","loads":["PressWall","PressReturn","PressFloor"],"boundary_conditions":["HoldX"]});
+    s.execute("model.step.edit", &inputs).unwrap();
+    s.execute("mesh.iga", &json!({"step":"Combined","spacing":30})).unwrap();
+    let result = s.execute("solve.run", &json!({})).unwrap();
+    let r = &result["steps"][0]["summary"];
+    let map = r["face_map"].as_array().unwrap();
+    assert_eq!(map.len(), 4);
+    for (_, face, _, area) in faces {
+        let binding = map.iter().find(|f| f["face"] == face).unwrap();
+        assert!((binding["area"].as_f64().unwrap() - area).abs() < 1e-6, "{binding}");
+    }
+    for (i, f) in [-60., 0., -1000.].into_iter().enumerate() {
+        assert!((r["applied_total"][i].as_f64().unwrap() - f).abs() < 1e-6, "{r}");
+        assert!((r["reaction_total"][i].as_f64().unwrap() + f).abs() < 1e-6, "{r}");
+    }
+    // A prescribed displacement must reach the same complete wall.
+    s.execute("model.step.edit", &json!({"name":"Combined","loads":["PX"],"boundary_conditions":["HoldY"]})).unwrap();
+    let result = s.execute("solve.run", &json!({})).unwrap();
+    let r = &result["steps"][0]["summary"];
+    let wall = r["face_map"].as_array().unwrap().iter().find(|f| f["face"] == "F2:-x").unwrap();
+    assert!((wall["area"].as_f64().unwrap() - 150.).abs() < 1e-6, "{wall}");
+    assert!((r["reaction_total"][0].as_f64().unwrap() - 500.).abs() < 1e-5, "{r}");
+}
+
+#[test]
+fn iga_native_exterior_peak_follows_a_rigid_motion_and_change_of_scale() {
+    // At a free end the maximum is between display vertices. A movement of
+    // the same part changes the automatic tessellation, but not the field.
+    let mut reference = None::<f64>;
+    for (design_text, scale, support, wall) in [
+        (include_str!("../../tests/data/bevel_upright.json"), 1., "F1:-z", "F3:blend(F2:-x|F2:-y)"),
+        (include_str!("../../tests/data/bevel_reframed.json"), 2., "F1:+x", "F3:blend(F2:+z|F2:-y)"),
+    ] {
+        let input: Value = serde_json::from_str(design_text).unwrap();
+        let (_dir, mut s) = design(input["script"]["commands"].clone());
+        native_load_step(&mut s, "Body1", support, wall);
+        s.execute("model.load.create", &json!({"name":"Push","type":"pressure","set":"Y","magnitude":1.})).unwrap();
+        s.execute("model.step.edit", &json!({"name":"Combined","loads":["Push"],"boundary_conditions":["HoldX"]})).unwrap();
+        s.execute("mesh.iga", &json!({"step":"Combined","spacing":30.*scale})).unwrap();
+        let result = s.execute("solve.run", &json!({})).unwrap();
+        let r = &result["steps"][0]["summary"];
+        let m = &r["max_displacement"];
+        assert_eq!(m["method"], "native_exterior", "{r}");
+        assert_eq!(m["complete"], true, "{m}");
+        assert!(m["parent"].is_number() && m["region"].is_number());
+        assert_eq!(m["body"], "Body1");
+        assert!(m["face"].is_string(), "{m}");
+        let travel = m["value"].as_f64().unwrap();
+        let magnitude = |u: &Value| u.as_array().unwrap().iter().map(|x| x.as_f64().unwrap().powi(2)).sum::<f64>().sqrt();
+        assert!((magnitude(&m["displacement"]) - travel).abs() < travel * 1e-10, "{m}");
+        let high = m["upper_estimate"].as_f64().unwrap();
+        assert!(high >= travel && high - travel <= high * f64::EPSILON.sqrt());
+        assert!(r["sampled_max_displacement"]["value"].as_f64().unwrap() <= high * (1. + 1e-6));
+        let scaled = travel / scale;
+        // A direct probe inside the original bevel already reaches this
+        // lower bound in mm. It also checks conversion of nested SI data.
+        assert!((5.148e-5..6.0e-5).contains(&scaled), "{m}");
+        let old = *reference.get_or_insert(scaled);
+        assert!((old - scaled).abs() < 1e-7 * old, "{old} {m}");
+        let probe = s.execute("solve.static.iga", &json!({"step":"Combined","spacing":30.*scale,"at":[m["at"]]})).unwrap();
+        let at = magnitude(&probe["points"][0]["displacement"]);
+        assert!((travel - at).abs() < 1e-6 * travel, "{probe}");
+    }
+}

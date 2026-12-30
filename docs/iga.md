@@ -1,7 +1,7 @@
 # Static analysis on spline volumes
 
 Experimental fork of FieldCraft 0.11.0 at e0652cf. The IGA adapter lives in the personal fork. The spline solver stays in
-[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/02bbf90a9bc768fccae4215461969f2d37a7976c/tools/column-elasticity).
+[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/30d309002ea6cbac399e8e32fbbbc6d9ff45e8f7/tools/column-elasticity).
 
 ## Build in a fresh directory
 
@@ -296,7 +296,7 @@ the trivariate body against its B-rep and resolve the selected faces.
 ### Sending updates from SolidCraft
 
 Start the paired launcher from the kernel's
-[design handoff](https://github.com/jeffwitz/SolidCraftTrivariate/blob/02bbf90a9bc768fccae4215461969f2d37a7976c/docs/capabilities/fieldcraft-handoff.md).
+[design handoff](https://github.com/jeffwitz/SolidCraftTrivariate/blob/30d309002ea6cbac399e8e32fbbbc6d9ff45e8f7/docs/capabilities/fieldcraft-handoff.md).
 In **Model** choose **FieldCraft** to open the first study. Define its
 conditions in FieldCraft using the normal face sets. After editing a
 dimension in SolidCraft, send the design again. The same window opens
@@ -356,3 +356,49 @@ There is no automatic conversion of an orphan mesh, STEP alone, nodes,
 rotations, arbitrary oblique symmetry, partial face selections, contact,
 nonlinear steps or several materials. No solver fallback. A re-entrant
 edge stress peak is not qualified. The stock application is unchanged.
+
+### When a cut extends an existing planar face
+
+A single face can be longer than the feature that supplied its name.
+If the initial selection covers only part of its area, FieldCraft can
+follow an exact edge of the native shell to a planar neighbour with
+the same outward direction and construction role. It starts with the
+feature named by SolidCraft. Every additional region must fit the
+selected trim and the union must pass the area, orientation and first
+moment checks. A second selection cannot consume that region again.
+The pressure integral and the displacement constraint use this same
+list. In the result panel, check the area of the whole named face.
+
+Disconnected pieces that happen to lie in the same plane do not gain
+ownership. A missing seed, an uncertain continuation or an unsupported
+curved union can still require a new selection.
+
+A cylindrical wall near a tiny piece of a blind end can be closer
+than the display tolerance. Each native witness has to agree with the
+analytic normal of the requested plane, cylinder, cone, sphere or torus.
+The oriented triangles still determine which side contains material.
+An undefined normal, a duplicate owner or a failed integral check refuses
+the selection.
+
+### Maximum displacement on the exterior
+
+With parent volumes, the IGA face map shows the greatest displacement
+magnitude found on the exterior spline faces and the location of that
+point in the selected display units. The colour scale and node markers
+still describe samples used to draw the model. The number in the face
+map can exceed the colour scale when the maximum lies between samples.
+
+In the step summary, `max_displacement.method` is `native_exterior`.
+Use `at` to probe the point. The result also includes the displacement
+vector, parent, region, local parameters, numerical upper estimate,
+relative search gap and completion flag. The face is null if its host
+identity cannot be verified. For a limited search the panel shows the
+gap, and the reported value is an evaluated point. The gap says how far
+the search got on the current solution. Assess physical convergence by
+refining the analysis. `sampled_max_displacement` preserves the old plot
+measurement. Column studies use their original sampled maximum.
+
+Stress is still sampled. At an isolated singular vertex a displacement
+can be defined even when a stress probe has no value. A high stress near a
+sharp edge or the boundary of a clamp calls for probes at fixed physical
+distances and a refinement study.
