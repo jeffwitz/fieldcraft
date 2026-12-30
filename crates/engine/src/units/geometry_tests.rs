@@ -1566,3 +1566,45 @@ fn iga_pressure_on_a_bevel_after_an_incident_finish() {
         assert!(sets[0].iter().all(|region| !sets[1].contains(region)));
     }
 }
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn iga_pressure_on_the_new_face_of_a_finished_bevel() {
+    // At setback q the clipped diagonal has length sqrt(2)*(4+(sqrt(2)-k)*q)
+    // for k neighbouring mitres. Integrate that length in the vertical and
+    // normal projections. Only the new diagonal band should take pressure.
+    let s = 2_f64.sqrt();
+    for (source, face, sign, mitres) in [
+        (include_str!("../../tests/data/on_bevel_join_diagonal.json"), "F4:blend(F2:+z|F3:blend(F2:-x|F2:-y))", -1., 0.),
+        (include_str!("../../tests/data/on_bevel_cut_turn.json"), "F4:blend(F2:-z|F3:blend(F2:-x|F2:-y))", 1., 1.),
+        (include_str!("../../tests/data/on_bevel_join_ring.json"), "F4:blend(F2:+z|F3:blend(F2:-x|F2:-y))", -1., 2.),
+        (include_str!("../../tests/data/on_bevel_cut_diagonal.json"), "F4:blend(F2:-z|F3:blend(F2:-x|F2:-y))", 1., 0.),
+        (include_str!("../../tests/data/on_bevel_join_turn.json"), "F4:blend(F2:+z|F3:blend(F2:-x|F2:-y))", -1., 1.),
+        (include_str!("../../tests/data/on_bevel_cut_ring.json"), "F4:blend(F2:-z|F3:blend(F2:-x|F2:-y))", 1., 2.),
+    ] {
+        let input: Value = serde_json::from_str(source).unwrap();
+        let (_dir, mut state) = design(input["script"]["commands"].clone());
+        native_load_step(&mut state, "Body1", "F1:-z", "F1:-y");
+        state.execute("model.set.create", &json!({"name":"NewBand","geometry":[{"body":"Body1","face":face}]})).unwrap();
+        state.execute("model.load.create", &json!({"name":"Pressure","type":"pressure","set":"NewBand","magnitude":1.0})).unwrap();
+        state.execute("model.step.edit", &json!({"name":"Combined","loads":["Pressure"],"boundary_conditions":["HoldX"]})).unwrap();
+        state.execute("mesh.iga", &json!({"step":"Combined","spacing":30})).unwrap();
+        let reply = state.execute("solve.run", &json!({})).unwrap();
+        let r = &reply["steps"][0]["summary"];
+        eprintln!(
+            "load on {face} with {mitres} mitres, volume {}, unknowns {}, energy {}, reaction {}",
+            r["volume"], r["unknowns"], r["strain_energy"], r["reaction_total"]
+        );
+        assert_eq!(r["construction"], "edge_layers");
+        assert_eq!(r["profile_bound_mm"], "1/1000000");
+        assert_eq!(r["volume_solver"], "parents");
+        assert!(r["strain_energy"].as_f64().unwrap() > 0.);
+        let xy = sign * (4. + (s - mitres) * (1. - std::f64::consts::FRAC_PI_4));
+        for (i, expected) in [xy, xy, 4. * s + (s - mitres) / s].into_iter().enumerate() {
+            assert!((r["reaction_total"][i].as_f64().unwrap() - expected).abs() < 1e-5, "{r}");
+            assert!((r["applied_total"][i].as_f64().unwrap() + expected).abs() < 1e-5, "{r}");
+        }
+        let map = state.execute("results.iga.faces", &json!({"step":"Combined","face":face})).unwrap();
+        assert!(map["faces"][0]["spans"].as_u64().unwrap() > 0);
+    }
+}
