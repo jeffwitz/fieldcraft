@@ -1469,3 +1469,30 @@ fn iga_finished_reentrant_edges() {
         }
     }
 }
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn iga_material_layers_with_a_remote_support() {
+    let input: Value = serde_json::from_str(include_str!("../../tests/data/h_croises.json")).unwrap();
+    let mut commands = input["script"]["commands"].clone();
+    let mut cut = commands[2].clone();
+    let feature = &mut cut["params"]["feature"];
+    feature["id"] = json!(4);
+    feature["name"] = json!("F4");
+    feature["base"] = json!([9, 20, 0]);
+    feature["radius"] = json!("3.0");
+    commands.as_array_mut().unwrap().push(cut);
+    let (_dir, mut s) = design(commands);
+    native_load_step(&mut s, "Body1", "F4:side", "F1:-y");
+    s.execute("mesh.iga", &json!({"step":"Combined","spacing":30})).unwrap();
+    s.execute("model.step.edit", &json!({"name":"Combined","loads":["PX"],"boundary_conditions":["HoldX"]})).unwrap();
+    let reply = s.execute("solve.run", &json!({})).unwrap();
+    let r = &reply["steps"][0]["summary"];
+    let volume = 60. * 40. * 30. - std::f64::consts::PI * (36. * 40. + (25. + 9.) * 30.) + bore_overlap(5., 6.);
+    assert_eq!(r["volume_solver"], "parents");
+    assert!(r["profile_bound_mm"].is_string());
+    eprintln!("Material layers: volume {} expected {volume}, energy {}, reaction {}", r["volume"], r["strain_energy"], r["reaction_total"]);
+    assert!((r["volume"].as_f64().unwrap() - volume).abs() < 0.02);
+    assert!((r["reaction_total"][0].as_f64().unwrap() - 1200.).abs() < 1e-5);
+    assert!(r["strain_energy"].as_f64().unwrap() > 0.);
+}
