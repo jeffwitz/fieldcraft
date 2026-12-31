@@ -138,9 +138,56 @@ fn interior_tangent_keeps_named_faces_and_distinguishes_radius_from_tip_motion()
         assert!(r["contact_bound_mm2"].is_null());
         assert_eq!(r["displaced_contacts"], 0);
         let adjusted = name == "crest_17";
+        assert_eq!(guide["line_operation"], "feature-2");
+        assert_eq!(guide["disk_operation"], "feature-3");
+        let observations = r["guide_supports"].as_array().unwrap();
+        assert_eq!(observations.len(), 1);
+        let supports = &observations[0];
+        assert_eq!(supports["state"], "measured");
+        assert_eq!(supports["line_faces"], json!(["F2:side:e4"]));
+        assert_eq!(supports["cylinder_faces"], json!(["F3:side"]));
+        // Independent STEP read of the rebuilt plane and cylinder in mm.
+        let expected = if adjusted { 2.1801489147321718e-7 } else { 0. };
+        for gap in supports["clearance_mm"].as_array().unwrap() {
+            assert!((gap.as_f64().unwrap() - expected).abs() < 1e-11);
+        }
+        let limit = supports["limit_mm"].as_f64().unwrap();
+        assert!(supports["line_error_mm"].as_f64().unwrap() < limit);
+        assert!(supports["cylinder_error_mm"].as_f64().unwrap() < limit);
         assert_eq!(guide["exact"], !adjusted);
         assert_eq!(guide["radius_bound_mm"].is_string(), adjusted);
         assert_eq!(r["profile_bound_mm"].is_string(), adjusted);
         assert_eq!(r["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("radius_bound_mm")), adjusted);
     }
+}
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn material_guide_follows_coplanar_aliases_and_split_cylinders_without_changing_face_sets() {
+    let path = "tests/regressions/plane_partition/guided/link3flat.json";
+    let fixed = ["F1:bottom", "F4:bottom", "F7:bottom"];
+    let top = ["F1:top", "F4:top", "F7:top"];
+    let r = cap_study(path, &fixed, &top, 47.25).unwrap();
+    let area = 3. * std::f64::consts::PI * (27_f64.powi(2) - 12.42_f64.powi(2));
+    check_faces(&r, &[fixed, top].concat(), area);
+    let observations = r["guide_supports"].as_array().unwrap();
+    assert_eq!(observations.len(), 8);
+    let mut aliases = 0;
+    let mut fragments = 0;
+    for row in observations {
+        assert_eq!(row["state"], "measured");
+        if row["line_origin"].as_str().unwrap().starts_with("F6:") {
+            aliases += 1;
+            let name = row["line_origin"].as_str().unwrap().replacen("F6:", "F3:", 1);
+            assert_eq!(row["line_faces"], json!([name]));
+        }
+        if row["cylinder_origin"] == "F4:side" {
+            fragments += 1;
+            let history = row["cylinder_faces"].as_array().unwrap();
+            assert_eq!(history.len(), 2);
+            assert!(history.iter().all(|face| face.as_str().unwrap().starts_with("F4:side#")));
+        }
+        assert!(row["clearance_mm"].as_array().unwrap().iter().all(|z| z.as_f64().unwrap().abs() < 1e-10));
+    }
+    assert_eq!((aliases, fragments), (4, 4));
 }

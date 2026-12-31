@@ -2,6 +2,8 @@
 //! spline volumes the design's own history makes, with no mesh ([`fieldcraft_iga_step`]). It
 //! reads the model as `solve.static.grid` does and keeps its result the same way.
 
+mod guide_support;
+
 use fieldcraft_fcm::Options;
 use fieldcraft_fcm_step::{Body, MAX_AT, Part};
 use fieldcraft_iga_step::{Problem, RELATIVE_SPACING};
@@ -234,6 +236,7 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
         tolerance,
         at: &at,
     })?;
+    let guide_supports = guide_support::observe(design, shape, &solved.contacts.material_guides, &mut warnings)?;
     let sketch_contacts: Vec<Value> = solved
         .contacts
         .sketch_contacts
@@ -243,7 +246,7 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
         .map_err(|_| refused("Invalid sketch contact evidence".into()))?
         .unwrap_or_default();
     if sketch_contacts.iter().any(|e| e["radius_bound_mm"].is_string()) {
-        warnings.push("Experimental height transition. A guide adjusted a circular support while both profile endpoints stayed fixed. See radius_bound_mm in sketch_contacts and verify the material against the drawing.".into());
+        warnings.push("Experimental height transition. A guide adjusted a circular support while both profile endpoints stayed fixed. See radius_bound_mm for the input correction and guide_supports for the separate check on the rebuilt body.".into());
     } else if solved.construction == "column_transition" {
         warnings.push(format!(
             "Experimental height transition. Adjusted {} profile endpoints. Check contact_bound_mm2 and compare material with the original drawing before interpreting results.",
@@ -373,6 +376,7 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
         "displaced_contacts":solved.contacts.count,
         "contact_bound_mm2":solved.contacts.max_mm2,
         "sketch_contacts":sketch_contacts,
+        "guide_supports":guide_supports,
         "volume_solver": if vertices.is_some() { "parents" } else { "columns" },
         "face_map":solved.native.face_bindings().map(|links|super::iga_faces::summary(links,None)),
         "singular_span_vertices": vertices,

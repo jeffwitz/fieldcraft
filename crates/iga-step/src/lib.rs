@@ -4,6 +4,8 @@
 //!
 //! Every number in and out is SI. The volumes and their solver work in mm, N and MPa.
 
+mod guides;
+pub use guides::MaterialGuide;
 mod rounded;
 mod transfer;
 pub use transfer::{Binding, Coefficient, TracePage, TraceWindow};
@@ -213,11 +215,18 @@ pub struct ContactBounds {
     /// Optional JSON array of sketch constraints witnessed by this construction.
     /// Curve identities describe the input. They do not designate analysis faces.
     pub sketch_contacts: Option<String>,
+    /// Original owners and the two final analysis supports for host comparison.
+    pub material_guides: Vec<MaterialGuide>,
 }
 
 impl ContactBounds {
     fn summarize(records: &[solidcraft_trivariate::section_patches::columns::Contact]) -> Self {
-        Self { count: records.len(), sketch_contacts: None, max_mm2: records.iter().map(|r| &r.bound_mm2).max().map(|v| v.to_string()) }
+        Self {
+            count: records.len(),
+            sketch_contacts: None,
+            material_guides: Vec::new(),
+            max_mm2: records.iter().map(|r| &r.bound_mm2).max().map(|v| v.to_string()),
+        }
     }
     pub fn warning(&self) -> Option<String> {
         (self.count != 0).then(|| format!(

@@ -1,7 +1,7 @@
 # Static analysis on spline volumes
 
 Experimental fork of FieldCraft 0.11.0 at e0652cf. The IGA adapter lives in the personal fork. The spline solver stays in
-[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/96f3695091591057722ca321d654a7c6e2db78e3/tools/column-elasticity).
+[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/73dc33b5e50dbddfc5011b1ff2e44b3f154859b5/tools/column-elasticity).
 
 ## Build in a fresh directory
 
@@ -300,6 +300,34 @@ line endpoints. The separate `profile_bound_mm` is the maximum across
 profile corrections. A bounded contact still requires agreement with
 the saved body before solving.
 
+The separate `guide_supports` record measures the rebuilt part.
+A construction circle may move when SolidCraft solves the sketch,
+while the additive feature keeps its original radius and centre.
+Each `line` and `guide` keeps the source operation names in
+`sketch_contacts`. The two `*_origin` fields of the support record
+identify the material sources. SolidCraft history resolves all their
+current `line_faces` and `cylinder_faces`, even when the kernel kept a
+coplanar predecessor as an alias or split a side. These names do not
+change which faces a load or a support acts on.
+
+For `measured`, the interval `clearance_mm` gives the minimum and maximum
+signed distance from the cylinder axis to each underlying plane minus
+the radius. Positive means a gap, negative means the plane intersects
+the cylinder. These are floating-point measurements of the infinite
+supports. They cannot establish where two trimmed faces meet.
+`line_error_mm` measures the larger endpoint distance to the material
+plane. `cylinder_error_mm` adds radial and centre differences. If
+either exceeds `limit_mm` from the kernel the solve returns an error.
+This is a local verification against the analysis construction.
+`radius_bound_mm` separately covers the change from the written
+timeline. Neither value bounds the error in a stress reading.
+
+An absent or ambiguous material identity, a virtual edit or missing
+analytic geometry leaves the record unresolved, with a warning and no
+distance. The usual host volume, bounds, surface and selection checks
+remain in force. The guided replay below requires measured supports for
+all its line and circle guides.
+
 A rational tangency can need no movement and still have isolated
 singular vertices. Inspect `singular_span_vertices` and the range of
 integration orders. The solver cannot return stress at those vertices.
@@ -311,7 +339,7 @@ These tests check named annular pressure surfaces, resultant loads and
 reactions. They do not establish local stress accuracy. A saved study
 retains its design and settings. Reopening it and running Solve needs
 a compatible build. The study has no separate route selector.
-See the [kernel construction and independent checks](https://github.com/jeffwitz/SolidCraftTrivariate/blob/96f3695091591057722ca321d654a7c6e2db78e3/docs/capabilities/solidcraft-column-timeline.md).
+See the [kernel construction and independent checks](https://github.com/jeffwitz/SolidCraftTrivariate/blob/73dc33b5e50dbddfc5011b1ff2e44b3f154859b5/docs/capabilities/solidcraft-column-timeline.md).
 
 ### Guided studies
 
@@ -495,7 +523,7 @@ the trivariate body against its B-rep and resolve the selected faces.
 ### Sending updates from SolidCraft
 
 Start the paired launcher from the kernel's
-[design handoff](https://github.com/jeffwitz/SolidCraftTrivariate/blob/96f3695091591057722ca321d654a7c6e2db78e3/docs/capabilities/fieldcraft-handoff.md).
+[design handoff](https://github.com/jeffwitz/SolidCraftTrivariate/blob/73dc33b5e50dbddfc5011b1ff2e44b3f154859b5/docs/capabilities/fieldcraft-handoff.md).
 In **Model** choose **FieldCraft** to open the first study. Define its
 conditions in FieldCraft using the normal face sets. After editing a
 dimension in SolidCraft, send the design again. The same window opens
