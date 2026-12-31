@@ -11,7 +11,7 @@ workspace = true
 [features]
 # Compatibility for existing build scripts. Named finishes are always enabled.
 edge-layers = []
-# Explicit review of sharp profiles ending on a stepped surface.
+# Compatibility with earlier commands. The native solver always uses the shared construction.
 review-height-steps = []
 
 [dependencies]
