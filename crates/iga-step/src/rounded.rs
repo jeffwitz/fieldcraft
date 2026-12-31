@@ -416,7 +416,8 @@ fn construct(
         }
         GeometryReview::Transition(review) => {
             let bounds = crate::ContactBounds { count: review.changes.len(), max_mm2: review.maximum_movement_squared().map(|v| v.to_string()) };
-            Ok((review.body, "column_transition", bound, bounds))
+            let construction = if review.rails.is_empty() { "column_transition" } else { "tangent_rail" };
+            Ok((review.body, construction, bound, bounds))
         }
     }
 }

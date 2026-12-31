@@ -258,6 +258,13 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
     }
     let spacing = solved.spacing;
     let vertices = solved.native.parent_vertices();
+    let rails = solved.native.parent_rails();
+    if let Some(lines) = rails.filter(|v| !v.is_empty()) {
+        warnings.push(format!(
+            "Native IGA used two-sector quadrature on {} tangent rail intervals. Stress is undefined on the closed rails. Displacement remains available.",
+            lines.len()
+        ));
+    }
     let ranges = solved.native.parent_ranges();
     let degrees = ranges.map_or([fieldcraft_iga_step::DEGREE; 2], |(degrees, _)| degrees);
     if let Some(points) = vertices.filter(|v| !v.is_empty()) {
@@ -358,6 +365,7 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
         "volume_solver": if vertices.is_some() { "parents" } else { "columns" },
         "face_map":solved.native.face_bindings().map(|links|super::iga_faces::summary(links,None)),
         "singular_span_vertices": vertices,
+        "singular_span_rails": rails,
         "volumes": solved.volumes,
         "knot_spans": solved.spans,
         "degree": degrees[1],
