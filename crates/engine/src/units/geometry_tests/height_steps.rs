@@ -33,7 +33,11 @@ fn cap_study(history: &str, fixed: &[&str], loaded: &[&str], spacing: f64) -> Re
 fn check_caps(r: &Value, faces: &[&str], area: f64) {
     assert_eq!(r["construction"], "column_transition");
     assert_eq!(r["volume_solver"], "parents");
+    check_faces(r, faces, area);
     assert!(r["profile_bound_mm"].is_null());
+}
+
+fn check_faces(r: &Value, faces: &[&str], area: f64) {
     let used = r["face_map"].as_array().unwrap();
     assert_eq!(used.len(), faces.len());
     for name in faces {
@@ -110,5 +114,33 @@ fn closing_sketch_angles_keep_displacement_on_the_rail_and_stress_beside_it() {
                 assert!((v.as_f64().unwrap() + 1.).abs() < 1e-5, "{radial:?}");
             }
         }
+    }
+}
+
+#[test]
+#[ignore = "heavy: cargo xtask test --heavy (monthly heavy run)"]
+fn interior_tangent_keeps_named_faces_and_distinguishes_radius_from_tip_motion() {
+    for name in ["crest_0", "crest_17"] {
+        let path = format!("tests/regressions/plane_partition/guided/{name}.json");
+        let r = cap_study(&path, &["F2:start"], &["F3:top"], 20.25).unwrap();
+        assert_eq!(r["construction"], "column_transition");
+        assert_eq!(r["volume_solver"], "parents");
+        let area = std::f64::consts::PI * (8_f64.powi(2) - 3_f64.powi(2));
+        check_faces(&r, &["F2:start", "F3:top"], area);
+        let contacts = r["sketch_contacts"].as_array().unwrap();
+        assert_eq!(contacts.len(), 9);
+        let guides: Vec<_> = contacts.iter().filter(|g| g["guide"].is_string()).collect();
+        assert_eq!(guides.len(), 1);
+        let guide = guides[0];
+        assert_eq!(guide["line"], "feature-2/sketch-1/e4");
+        assert_eq!(guide["guide"], "feature-2/sketch-1/padGuide");
+        assert_eq!(r["singular_span_vertices"].as_array().unwrap().len(), 2);
+        assert!(r["contact_bound_mm2"].is_null());
+        assert_eq!(r["displaced_contacts"], 0);
+        let adjusted = name == "crest_17";
+        assert_eq!(guide["exact"], !adjusted);
+        assert_eq!(guide["radius_bound_mm"].is_string(), adjusted);
+        assert_eq!(r["profile_bound_mm"].is_string(), adjusted);
+        assert_eq!(r["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("radius_bound_mm")), adjusted);
     }
 }

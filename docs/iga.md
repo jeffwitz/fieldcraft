@@ -1,7 +1,7 @@
 # Static analysis on spline volumes
 
 Experimental fork of FieldCraft 0.11.0 at e0652cf. The IGA adapter lives in the personal fork. The spline solver stays in
-[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/5f01f622d1c74734c41ce90f0d0d9e1c43df3322/tools/column-elasticity).
+[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/96f3695091591057722ca321d654a7c6e2db78e3/tools/column-elasticity).
 
 ## Build in a fresh directory
 
@@ -277,8 +277,10 @@ The paired standard build uses the same construction as the SolidCraft
 **Volumes IGA** command. No extra build switch or setup is necessary.
 Open the editable design, select faces by name and choose **Native
 volumes · uniform**, or open the saved IGA study and run **Solve**.
-The kernel first tries the ordinary partition. Only a sharp layout
-failure can lead to recovery of an exposed wall at a height step. A
+Selected sketch tangencies can determine the initial layout. The
+kernel verifies the named curves, their finite contacts and the active
+material. It can also recover an exposed wall after an ordinary layout
+refusal. The placement is settled before verifying the study. A
 failed seam, geometry check, face selection or analysis cannot trigger
 a second attempt. The original switches remain accepted for old build
 scripts. The Hex20 and STEP input contracts are unchanged.
@@ -286,6 +288,18 @@ scripts. The Hex20 and STEP input contracts are unchanged.
 For `construction = column_transition`, read the warning before
 interpreting the result. The contact count and squared bound now refer
 to movements of section endpoints. They do not measure error in stress.
+The summary lists `sketch_contacts` for witnessed constraints. A pair
+of selected curve names refers to a sketch joint. A line and guide
+refer to a material circle verified against that sketch. Keep selecting
+the original design faces for loads and supports.
+
+An interior contact can have a nonempty `radius_bound_mm` while
+`displaced_contacts` is zero. In that case the analysis copy changes
+the radius of one complete circular support with fixed centre and
+line endpoints. The separate `profile_bound_mm` is the maximum across
+profile corrections. A bounded contact still requires agreement with
+the saved body before solving.
+
 A rational tangency can need no movement and still have isolated
 singular vertices. Inspect `singular_span_vertices` and the range of
 integration orders. The solver cannot return stress at those vertices.
@@ -297,7 +311,65 @@ These tests check named annular pressure surfaces, resultant loads and
 reactions. They do not establish local stress accuracy. A saved study
 retains its design and settings. Reopening it and running Solve needs
 a compatible build. The study has no separate route selector.
-See the [kernel construction and independent checks](https://github.com/jeffwitz/SolidCraftTrivariate/blob/5f01f622d1c74734c41ce90f0d0d9e1c43df3322/docs/capabilities/solidcraft-column-timeline.md).
+See the [kernel construction and independent checks](https://github.com/jeffwitz/SolidCraftTrivariate/blob/96f3695091591057722ca321d654a7c6e2db78e3/docs/capabilities/solidcraft-column-timeline.md).
+
+### Guided studies
+
+Use the paired sketch folders containing the editable design, study
+definition and independent geometry measurements. Recreate each study
+from its SolidCraft design, then repeat with the saved study.
+
+~~~sh
+python3 scripts/check-sketch-guides.py /path/to/fieldcraft-cli /path/to/sketches --both
+~~~
+
+The default rebuilds from the drawing. Use `--saved` for the embedded
+study only. With `--both` the two sets of reported values must also
+agree exactly on the same runner. Both modes verify the embedded
+drawing byte for byte and run Solve without the external file. They
+check selected face areas, reactions, material volume, degree,
+displacement, energy, sketch relations and the profile bound.
+Only uniform compression on straight sections has an analytical
+energy check. Use `--keep NEW_FOLDER` for the studies
+and solve summaries.
+
+For revisions of one design, add `--update-study /path/to/initial.fc`.
+On a separate copy of the input study the script calls `geometry.open`
+with `model=keep` and embeds the changed drawing. The journal must
+contain exactly the previous study and this one command. It then
+opens the revised study without either input in the run directory.
+All readings including the selected areas and resulting force must
+agree with a fresh calculation of the revised design. This check is
+independent of how the original study was set up.
+
+To regenerate the guide controls, run the paired kernel's
+`tests/regressions/plane_partition/contact_guides.py` with its native
+history executable, plugin component and a new output directory.
+Use the same directory as `$GUEST` below. Build the small OCCT helper
+from that kernel and use an empty location for the study set. The
+example assumes OCCT 7.6 development headers in the Debian location.
+
+~~~sh
+WORK=$(mktemp -d)
+export WORK
+(cd "$KERNEL/benchmarks/fem-reference-parts" && python3 -B - <<'PY'
+from build_tools import occt
+from pathlib import Path
+import os
+occt("c++", "/usr/include/opencascade", Path(os.environ["WORK"]) / "material")
+PY
+)
+python3 scripts/check-sketch-guides.py "$CLI" "$WORK/studies" \
+  --from-guest "$GUEST" --material "$WORK/material" --both
+~~~
+
+The preparation uses `geometry.export.step` before assigning any sets.
+OCCT inventories the original named surfaces and their areas. The
+fixture class consists of one vertical body with horizontal faces
+on both extreme planes. The test selects all such faces by height and
+rejects mixed names. It loads the kernel's receipt separately to test
+transfer of sketch identities and bounds. That part checks agreement
+with the kernel and uses no independent geometry oracle.
 
 ### Tangent sketch replay
 
@@ -423,7 +495,7 @@ the trivariate body against its B-rep and resolve the selected faces.
 ### Sending updates from SolidCraft
 
 Start the paired launcher from the kernel's
-[design handoff](https://github.com/jeffwitz/SolidCraftTrivariate/blob/5f01f622d1c74734c41ce90f0d0d9e1c43df3322/docs/capabilities/fieldcraft-handoff.md).
+[design handoff](https://github.com/jeffwitz/SolidCraftTrivariate/blob/96f3695091591057722ca321d654a7c6e2db78e3/docs/capabilities/fieldcraft-handoff.md).
 In **Model** choose **FieldCraft** to open the first study. Define its
 conditions in FieldCraft using the normal face sets. After editing a
 dimension in SolidCraft, send the design again. The same window opens

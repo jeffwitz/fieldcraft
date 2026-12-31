@@ -234,7 +234,17 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
         tolerance,
         at: &at,
     })?;
-    if solved.construction == "column_transition" {
+    let sketch_contacts: Vec<Value> = solved
+        .contacts
+        .sketch_contacts
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()
+        .map_err(|_| refused("Invalid sketch contact evidence".into()))?
+        .unwrap_or_default();
+    if sketch_contacts.iter().any(|e| e["radius_bound_mm"].is_string()) {
+        warnings.push("Experimental height transition. A guide adjusted a circular support while both profile endpoints stayed fixed. See radius_bound_mm in sketch_contacts and verify the material against the drawing.".into());
+    } else if solved.construction == "column_transition" {
         warnings.push(format!(
             "Experimental height transition. Adjusted {} profile endpoints. Check contact_bound_mm2 and compare material with the original drawing before interpreting results.",
             solved.contacts.count
@@ -362,6 +372,7 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
         "profile_bound_mm":solved.profile_bound_mm,
         "displaced_contacts":solved.contacts.count,
         "contact_bound_mm2":solved.contacts.max_mm2,
+        "sketch_contacts":sketch_contacts,
         "volume_solver": if vertices.is_some() { "parents" } else { "columns" },
         "face_map":solved.native.face_bindings().map(|links|super::iga_faces::summary(links,None)),
         "singular_span_vertices": vertices,
