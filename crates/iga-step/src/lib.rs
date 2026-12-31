@@ -210,11 +210,14 @@ pub struct ContactBounds {
     pub count: usize,
     /// Exact rational upper bound on the largest squared movement in mm².
     pub max_mm2: Option<String>,
+    /// Optional JSON array of sketch constraints witnessed by this construction.
+    /// Curve identities describe the input. They do not designate analysis faces.
+    pub sketch_contacts: Option<String>,
 }
 
 impl ContactBounds {
     fn summarize(records: &[solidcraft_trivariate::section_patches::columns::Contact]) -> Self {
-        Self { count: records.len(), max_mm2: records.iter().map(|r| &r.bound_mm2).max().map(|v| v.to_string()) }
+        Self { count: records.len(), sketch_contacts: None, max_mm2: records.iter().map(|r| &r.bound_mm2).max().map(|v| v.to_string()) }
     }
     pub fn warning(&self) -> Option<String> {
         (self.count != 0).then(|| format!(

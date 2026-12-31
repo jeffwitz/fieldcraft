@@ -402,9 +402,12 @@ fn construct(
     use solidcraft_trivariate::section_patches::solidcraft_columns::{FinishRoute, GeometryReview};
     let plan = Construction::from_operations(source, edit).map_err(refused)?;
     let (route, bound) = plan.description();
+    let joints = plan.sketch_joints().map_err(refused)?;
     // Geometry is chosen once by the kernel. A seam or host failure
     // must not be reinterpreted as a reason to try another partition.
     let candidate = Volumes::from_plan(plan, |frame, v| hex::seams::in_frame(frame, v, p.part, Some(tags), p.tolerance)).map_err(refused)?;
+    let evidence = candidate.contact_evidence(joints);
+    let sketch_contacts = (!evidence.items().map_err(refused)?.is_empty()).then(|| evidence.to_string());
     match candidate {
         GeometryReview::Primary(placed, records) => {
             let construction = match placed.route {
@@ -412,10 +415,17 @@ fn construct(
                 FinishRoute::Compact => "compact",
                 FinishRoute::Layers => "edge_layers",
             };
-            Ok((placed.body, construction, bound, crate::ContactBounds::summarize(&records)))
+            let mut bounds = crate::ContactBounds::summarize(&records);
+            bounds.sketch_contacts = sketch_contacts;
+            Ok((placed.body, construction, bound, bounds))
         }
         GeometryReview::Transition(review) => {
-            let bounds = crate::ContactBounds { count: review.changes.len(), max_mm2: review.maximum_movement_squared().map(|v| v.to_string()) };
+            let bound = review.profile_bound_mm.as_ref().map(ToString::to_string);
+            let bounds = crate::ContactBounds {
+                sketch_contacts,
+                count: review.changes.len(),
+                max_mm2: review.maximum_movement_squared().map(|v| v.to_string()),
+            };
             let construction = if review.rails.is_empty() { "column_transition" } else { "tangent_rail" };
             Ok((review.body, construction, bound, bounds))
         }
