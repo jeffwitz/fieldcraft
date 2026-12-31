@@ -193,6 +193,57 @@ def prepare(cli, tool, source, output):
             )
 
 
+def measured_guides(raw, contacts):
+    """Check correspondence independently of the face sets for the load."""
+    guides = [row for row in contacts if "guide" in row]
+    require(isinstance(raw, list) and len(raw) == len(guides), "guide support count")
+    for pair, row in zip(guides, raw, strict=True):
+        require(
+            (pair["line"], pair["guide"]) == (row["line"], row["guide"]),
+            "different guide",
+        )
+        require(row["state"] == "measured", "unresolved analytic supports")
+        for field, role in [("line", "line"), ("cylinder", "disk")]:
+            owner = pair[role + "_operation"]
+            require(owner.startswith("feature-"), "operation syntax")
+            operation = owner.removeprefix("feature-")
+            face = row[field + "_origin"]
+            root, sep, kind = face.partition(":")
+            require(
+                operation.isdigit()
+                and root == "F" + operation
+                and sep
+                and kind.split(":")[0] == "side",
+                "support owner",
+            )
+            parts = row[field + "_faces"]
+            require(
+                parts
+                and all(isinstance(s, str) and s for s in parts)
+                and parts == sorted(set(parts)),
+                "support faces",
+            )
+        require(
+            set(row["line_faces"]).isdisjoint(row["cylinder_faces"]),
+            "ambiguous supports",
+        )
+        limit = row["limit_mm"]
+        bound = float(Fraction(pair["support_limit_mm2"]))
+        require(
+            isfinite(limit)
+            and limit > 0
+            and abs(limit * limit - bound) <= 1e-12 * bound,
+            "declared limit",
+        )
+        for field in ("line_error_mm", "cylinder_error_mm"):
+            require(0 <= row[field] <= limit, field)
+        left, right = row["clearance_mm"]
+        require(
+            isfinite(left) and isfinite(right) and left <= right, "support clearance"
+        )
+    return raw
+
+
 def check(summary, case, ref):
     r = summary
     require(r["step"] == "Compression" and r["method"] == "iga", "wrong step method")
@@ -274,6 +325,7 @@ def check(summary, case, ref):
         adjustment=r["contact_bound_mm2"],
         moved=r["displaced_contacts"],
         contacts=contacts,
+        material=measured_guides(r["guide_supports"], contacts),
         vertices=len(r["singular_span_vertices"]),
         rails=len(r["singular_span_rails"]),
     )

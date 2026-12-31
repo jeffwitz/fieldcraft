@@ -472,6 +472,32 @@ impl Design {
         None
     }
 
+    /// Resolve material face stems by SolidCraft history, including a
+    /// coalesced plane's aliases and all parts of a split cylinder. This
+    /// identifies analytic supports only. It never expands a user's set.
+    /// No indices cross a placement, virtual edit or topology change.
+    pub fn material_face_sources(&self, shape: &Shape, stems: BTreeSet<&str>) -> Result<BTreeMap<String, Vec<usize>>> {
+        use solidcraft_doc::naming;
+        let Some(history) = &self.history else { return Ok(BTreeMap::new()) };
+        if !shape.face_map.is_empty() || !shape.cuts.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let name = history.renamed.iter().find(|(_, new)| new == &shape.name).map_or(&shape.name, |(old, _)| old);
+        let mut matches = history.state.bodies.iter().filter(|b| &b.name == name);
+        let (Some(body), None) = (matches.next(), matches.next()) else { return Ok(BTreeMap::new()) };
+        Ok(guard("material face sources", || {
+            if !body.body.same_content(&shape.body) || naming::face_names(body).iter().ne(shape.faces().iter().map(|f| &f.name)) {
+                return Ok(BTreeMap::new());
+            }
+            Ok(stems
+                .into_iter()
+                .map(|stem| {
+                    let indices = naming::faces_with_stem(body, stem);
+                    (stem.to_owned(), indices)
+                })
+                .collect())
+        })?)
+    }
     /// The design's timeline as the script that rebuilds it, one `timeline.add` a feature, as
     /// SolidCraft's `timeline.export_script` writes it: what a solver on the part's own volumes
     /// makes them from. An error for a design not opened from a timeline.
