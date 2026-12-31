@@ -126,6 +126,9 @@ pub struct SurfaceTravel {
     pub subdivisions: usize,
 }
 
+/// A parent index and both ends of a closed interval in its parameters.
+pub type ParentRail = (usize, [[f64; 3]; 2]);
+
 impl NativeField {
     /// Independent of the triangles used for the colour plot.
     pub fn exterior_travel(&self) -> Option<SurfaceTravel> {
@@ -140,6 +143,15 @@ impl NativeField {
         match &self.0 {
             Live::Columns(_) => None,
             Live::Parents(f) => Some(&f.field.singular_vertices),
+        }
+    }
+
+    /// Simple transverse zeros of extruded sketch contacts. One geometric
+    /// rail can occupy multiple successive knot spans on the same parent.
+    pub fn parent_rails(&self) -> Option<&[ParentRail]> {
+        match &self.0 {
+            Live::Columns(_) => None,
+            Live::Parents(f) => Some(&f.field.singular_rails),
         }
     }
 
@@ -173,7 +185,7 @@ impl NativeField {
         matches!(&self.0, Live::Parents(f) if f.field.redundant_edges)
     }
 
-    /// Only at an isolated map zero, retain the displacement without
+    /// At a certified vertex or rail zero, retain the displacement without
     /// reporting a stress from the last nonsingular inverse iterate.
     pub fn isolated_displacement(&self, x: [f64; 3]) -> Option<[f64; 3]> {
         let Live::Parents(f) = &self.0 else {

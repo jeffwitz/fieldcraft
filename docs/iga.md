@@ -1,7 +1,7 @@
 # Static analysis on spline volumes
 
 Experimental fork of FieldCraft 0.11.0 at e0652cf. The IGA adapter lives in the personal fork. The spline solver stays in
-[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/078f7434ba1dd8a3dd6e23e618b48f611187d626/tools/column-elasticity).
+[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/5f01f622d1c74734c41ce90f0d0d9e1c43df3322/tools/column-elasticity).
 
 ## Build in a fresh directory
 
@@ -121,6 +121,20 @@ parent with a certified isolated vertex zero receives at least order 12
 and its direct trace neighbours at least 10. This reduces local integration
 error without adding unknowns. Stress at the excluded vertex itself
 remains undefined.
+
+A closing angle of an extruded line and arc or two arcs can have a
+simple determinant zero along the contact. The native solver requires
+a verified exterior rail, uses two integration sectors and raises the
+Gauss order to at least 16 on its parent. The summary reports
+`tangent_rail` and lists the closed intervals in `singular_span_rails`.
+Each entry gives a parent index and both endpoints in parent coordinates.
+Several intervals can belong to one physical rail. The support and load
+still come from the selected design faces.
+
+On the rail, point queries and paths retain displacement. Stress and
+von Mises return null, including both endpoints. No strip around the
+contact is removed. A finite reading near a tangent does not establish
+stress convergence.
 
 The engine verifies the reconstructed solid, named regions, loads and
 reactions. Select full planar, cylindrical, conical, spherical or toroidal
@@ -283,7 +297,28 @@ These tests check named annular pressure surfaces, resultant loads and
 reactions. They do not establish local stress accuracy. A saved study
 retains its design and settings. Reopening it and running Solve needs
 a compatible build. The study has no separate route selector.
-See the [kernel construction and independent checks](https://github.com/jeffwitz/SolidCraftTrivariate/blob/078f7434ba1dd8a3dd6e23e618b48f611187d626/docs/capabilities/solidcraft-column-timeline.md).
+See the [kernel construction and independent checks](https://github.com/jeffwitz/SolidCraftTrivariate/blob/5f01f622d1c74734c41ce90f0d0d9e1c43df3322/docs/capabilities/solidcraft-column-timeline.md).
+
+### Tangent sketch replay
+
+Use the paired kernel's `tests/regressions/plane_partition/contact_profiles.py`
+to generate nine subdirectories with editable SolidCraft designs. Run
+
+~~~sh
+python3 scripts/check-tangent-iga.py /path/to/fieldcraft-cli /path/to/drawings
+~~~
+
+Each run opens a design, selects its end faces, saves an embedded study
+and reopens it before solving. For a directory of saved studies use
+`--saved`. The latter requires `SHAPE_ANGLE/SHAPE_ANGLE.fc` and also
+compares embedded drawing bytes if a sibling `.sc` is present.
+
+The test checks the work and resultant of unit compression with zero
+Poisson ratio. Five displacement probes along the entire first contact
+must agree with the affine field. Five stress and von Mises readings must
+remain unavailable there. Four interior probes check that the exclusion
+does not extend to an adjacent strip. This is a command-path regression.
+It does not qualify stress for other loading or geometry.
 
 ### Bounded line and circle intersections
 
@@ -388,7 +423,7 @@ the trivariate body against its B-rep and resolve the selected faces.
 ### Sending updates from SolidCraft
 
 Start the paired launcher from the kernel's
-[design handoff](https://github.com/jeffwitz/SolidCraftTrivariate/blob/078f7434ba1dd8a3dd6e23e618b48f611187d626/docs/capabilities/fieldcraft-handoff.md).
+[design handoff](https://github.com/jeffwitz/SolidCraftTrivariate/blob/5f01f622d1c74734c41ce90f0d0d9e1c43df3322/docs/capabilities/fieldcraft-handoff.md).
 In **Model** choose **FieldCraft** to open the first study. Define its
 conditions in FieldCraft using the normal face sets. After editing a
 dimension in SolidCraft, send the design again. The same window opens
