@@ -219,6 +219,15 @@ fn evaluate(s: &Session, p: &Value, warnings: &mut Vec<String>, action: Action) 
     }
     let measured = shape.measure()?;
     let mut warnings = std::mem::take(warnings);
+    match solved.construction {
+        "section_layout" => warnings.push(
+            "Native IGA used the certified planar section layout. See construction and profile_bound_mm in the solve reply.".into(),
+        ),
+        "section_layout_fallback" => warnings.push(
+            "The certified planar section layout did not build this history; native IGA used its existing fallback construction.".into(),
+        ),
+        _ => {}
+    }
     warnings.push("The project keeps IGA settings only. Run Solve again after reopening to display the fields.".into());
     warnings.push("IGA surface stresses are sampled. A peak at a sharp edge or the boundary of a clamp may grow under refinement, even with a fillet. Compare probes at fixed distances.".into());
     fieldcraft_model::progress::check()?;
