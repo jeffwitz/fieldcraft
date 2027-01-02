@@ -142,7 +142,7 @@ fn iga_section_layout_maps_selected_brep_faces_to_native_regions() {
     let mappings = reply["face_map"].as_array().expect("face_map array");
     assert_eq!(mappings.len(), expected.len(), "{reply}");
     for name in expected {
-        let mapping = mappings.iter().find(|entry| entry["face"] == name).unwrap_or_else(|| {
+        let mapping = mappings.iter().find(|entry| entry["face"].as_str() == Some(name.as_str())).unwrap_or_else(|| {
             panic!("selected B-rep face {name} has no IGA mapping: {reply}")
         });
         assert!(
