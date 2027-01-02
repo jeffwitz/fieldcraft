@@ -137,6 +137,7 @@ fn iga_section_layout_maps_selected_brep_faces_to_native_regions() {
     )
     .unwrap();
     assert_eq!(reply["construction"], "section_layout", "{reply}");
+    assert!(reply["profile_bound_mm"].is_string(), "{reply}");
     assert_eq!(reply["volume_solver"], "parents", "{reply}");
 
     let mappings = reply["face_map"].as_array().expect("face_map array");
