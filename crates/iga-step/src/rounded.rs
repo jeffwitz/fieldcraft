@@ -6,6 +6,9 @@ use fieldcraft_mesh::tet::geometry::closest_on_triangle;
 use solidcraft_trivariate::{
     json::{Json, parse},
     nurbs_body::WideNurbsBody,
+    plane_history::PlaneHistory,
+    section_history::{DEFAULT_PIECE_BUDGET, build_from_history},
+    section_layout::propose_layered_section,
     section_patches::{
         floor_history::FloorRound,
         solidcraft_columns::{ColumnFrame, Construction},
@@ -120,6 +123,11 @@ fn owners(body: &WideNurbsBody) -> BTreeMap<&str, BTreeSet<usize>> {
                 owners.entry(id).or_default().insert(i);
             }
         }
+        if let Ok(uses) = line.field("source_curve_uses").and_then(|v| v.items()) {
+            for id in uses.iter().filter_map(|use_| use_.field("operation_id").and_then(|v| v.text()).ok()) {
+                owners.entry(id).or_default().insert(i);
+            }
+        }
     }
     owners
 }
@@ -140,12 +148,25 @@ fn selected(p: &Problem, body: &WideNurbsBody, geometry: &Geometry, tags: BTreeS
         }
     }
     let owners = owners(body);
+    let all_regions = (0..geometry.faces.len()).collect::<BTreeSet<_>>();
     let mut continuations = Continuations::new(body);
     for tag in tags {
         let op = owner(p.part, tag)?;
-        let candidates = owners.get(op.as_str()).ok_or_else(|| refused(format!("face {} has no native owner", p.part.face_name(tag))))?;
         let triangles = facets.get(&tag).ok_or_else(|| refused("selected face has no surface facets"))?;
-        let ids = regions(p, geometry, tag, candidates, triangles, &mut continuations)?;
+        let ids = if let Some(candidates) = owners.get(op.as_str()) {
+            match regions(p, geometry, tag, candidates, triangles, &mut continuations) {
+                Ok(ids) if !ids.is_empty() => ids,
+                _ => {
+                    let mut full_search = Continuations::new(body);
+                    regions(p, geometry, tag, &all_regions, triangles, &mut full_search)?
+                }
+            }
+        } else {
+            // The selected host face is the identity. Cap regions and explicitly
+            // unmapped side regions have no source owner, so verify all patches
+            // against its support, oriented facets, area and first moment.
+            regions(p, geometry, tag, &all_regions, triangles, &mut continuations)?
+        };
         if !ids.is_disjoint(&owned) {
             return Err(refused("multiple face owners for a native boundary"));
         }
@@ -185,7 +206,12 @@ fn native_grading(resolve: Grading) -> Result<(usize, parents::Grading)> {
 }
 
 pub(super) fn uses_parents(history: &str, resolve: Grading) -> Result<bool> {
-    let native = parent_operations(history, resolve)?.is_some();
+    let raw = parse(history).map_err(refused)?;
+    let planar_section = matches!(
+        resolve,
+        Grading::Uniform | Grading::Clamps | Grading::NativeUniform | Grading::NativeClamps | Grading::NativeEdges | Grading::NativeLoads
+    ) && PlaneHistory::read(&raw).is_ok();
+    let native = planar_section || parent_operations(history, resolve)?.is_some();
     if native {
         native_grading(resolve)?;
     }
@@ -393,6 +419,17 @@ fn travel(p: &Problem, body: &WideNurbsBody, g: &Geometry, bindings: &[Binding],
     }
 }
 
+fn planar_section_body(document: &Json) -> std::result::Result<Option<(WideNurbsBody, String)>, String> {
+    let history = match PlaneHistory::read(document) {
+        Ok(history) => history,
+        Err(_) => return Ok(None),
+    };
+    let input = propose_layered_section(&history).map_err(|error| error.to_string())?;
+    let (built, certificate) = build_from_history(&input, document, DEFAULT_PIECE_BUDGET).map_err(|error| error.to_string())?;
+    let body = WideNurbsBody::from_json(&built.body.to_json()).map_err(|error| error.to_string())?;
+    Ok(Some((body, format!("{:.3e}", certificate.maximum_deviation_mm))))
+}
+
 fn construct(
     p: &Problem,
     source: Json,
@@ -400,7 +437,24 @@ fn construct(
     tags: &BTreeSet<u32>,
 ) -> Result<(WideNurbsBody, &'static str, Option<String>, crate::ContactBounds)> {
     use solidcraft_trivariate::section_patches::solidcraft_columns::{FinishRoute, GeometryReview};
-    let plan = Construction::from_operations(source, edit).map_err(refused)?;
+    let section_error = if edit.is_none() {
+        match planar_section_body(&source) {
+            Ok(Some((body, bound))) => {
+                return Ok((body, "section_layout", Some(bound), crate::ContactBounds::default()));
+            }
+            Ok(None) => None,
+            Err(error) => Some(error),
+        }
+    } else {
+        None
+    };
+    let plan = Construction::from_operations(source, edit).map_err(|error| {
+        let existing = error.to_string();
+        match section_error.as_deref() {
+            Some(section) => refused(format!("section layout: {section}; existing construction: {existing}")),
+            None => refused(existing),
+        }
+    })?;
     let (route, bound) = plan.description();
     let joints = plan.sketch_joints().map_err(refused)?;
     // Geometry is chosen once by the kernel. A seam or host failure
@@ -410,10 +464,14 @@ fn construct(
     let sketch_contacts = (!evidence.items().map_err(refused)?.is_empty()).then(|| evidence.to_string());
     match candidate {
         GeometryReview::Primary(placed, records) => {
-            let construction = match placed.route {
-                FinishRoute::Sharp => route,
-                FinishRoute::Compact => "compact",
-                FinishRoute::Layers => "edge_layers",
+            let construction = if section_error.is_some() {
+                "section_layout_fallback"
+            } else {
+                match placed.route {
+                    FinishRoute::Sharp => route,
+                    FinishRoute::Compact => "compact",
+                    FinishRoute::Layers => "edge_layers",
+                }
             };
             let mut bounds = crate::ContactBounds::summarize(&records);
             bounds.sketch_contacts = sketch_contacts;
@@ -427,7 +485,13 @@ fn construct(
                 max_mm2: review.maximum_movement_squared().map(|v| v.to_string()),
                 material_guides: review.material_guides.into_iter().map(crate::guides::material_guide).collect::<Result<_>>()?,
             };
-            let construction = if review.rails.is_empty() { "column_transition" } else { "tangent_rail" };
+            let construction = if section_error.is_some() {
+                "section_layout_fallback"
+            } else if review.rails.is_empty() {
+                "column_transition"
+            } else {
+                "tangent_rail"
+            };
             Ok((review.body, construction, bound, bounds))
         }
     }
