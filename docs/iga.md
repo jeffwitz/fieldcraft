@@ -707,3 +707,18 @@ When the Inspector shares a side column with Results, initial heights
 leave room for the reply or properties. Controls and the complete IGA
 face list scroll. Separate panels and the user's dragged split keep
 their existing behaviour.
+
+
+## Certified planar section route
+
+For an admitted vertical planar SolidCraft history with no terminal floor edit, the native IGA command first tries the certified section-layout builder. The solve reply reports `construction: "section_layout"` and the certified `profile_bound_mm`. Histories outside that admission, and histories with a terminal floor edit, continue through the existing construction route. If a planar history is admitted by the reader but its section build fails, the existing route is explicit in the reply as `section_layout_fallback`.
+
+Select supports and surface loads through the usual named CAD face sets. The selected host face remains the identity. Source-curve lineage narrows candidate IGA regions for generated side faces, then the adapter verifies the candidates against the selected face's support, oriented surface facets, area, vector area and first moment. Caps and regions without complete source lineage are resolved against all native patches using the same checks. A host face can map to multiple IGA regions; the live `face_map` lists those region IDs. Pressures use the verified native patches and displacement or force constraints use their mapped traces. The adapter does not invent a face identity from proximity or area.
+
+The route requires the open SolidCraft design history. A STEP-only B-rep import remains ineligible for native IGA.
+
+The command regression runs the certified build with an end-face clamp, a pressure on a cap and a total force on a side face, then checks the reported route and all three face-to-region mappings:
+
+```sh
+cargo test --locked -p fieldcraft-engine --lib iga_section_layout_maps_selected_brep_faces_to_native_regions
+```
