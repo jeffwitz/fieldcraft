@@ -109,20 +109,8 @@ fn bent() -> (TempDir, Session) {
 /// A SolidCraft planar history builds through the certified section route and keeps the selected B-rep faces mapped to native regions.
 #[test]
 fn iga_section_layout_maps_selected_brep_faces_to_native_regions() {
-    let (_dir, mut s) = opened(
-        BLOCK,
-        "Block",
-        &[
-            ("x0", [0.0, 5.0, 5.0]),
-            ("x1", [20.0, 5.0, 5.0]),
-            ("z1", [10.0, 5.0, 10.0]),
-        ],
-    );
-    let expected = [
-        face(&s, "Block", [0.0, 5.0, 5.0]),
-        face(&s, "Block", [20.0, 5.0, 5.0]),
-        face(&s, "Block", [10.0, 5.0, 10.0]),
-    ];
+    let (_dir, mut s) = opened(BLOCK, "Block", &[("x0", [0.0, 5.0, 5.0]), ("x1", [20.0, 5.0, 5.0]), ("z1", [10.0, 5.0, 10.0])]);
+    let expected = [face(&s, "Block", [0.0, 5.0, 5.0]), face(&s, "Block", [20.0, 5.0, 5.0]), face(&s, "Block", [10.0, 5.0, 10.0])];
     s.run_script(&json!([
         {"command": "model.boundary_condition.create", "params": {"name": "Clamp", "type": "fixed", "target": {"set": "x0"}}},
         {"command": "model.load.create", "params": {"name": "Pressure", "type": "pressure", "set": "z1", "magnitude": -1.0}},
@@ -131,11 +119,7 @@ fn iga_section_layout_maps_selected_brep_faces_to_native_regions() {
     ]))
     .unwrap();
 
-    let reply = s.execute(
-        "solve.static.iga",
-        &json!({"step": "Load", "spacing": 5.0, "resolve": "native_uniform"}),
-    )
-    .unwrap();
+    let reply = s.execute("solve.static.iga", &json!({"step": "Load", "spacing": 5.0, "resolve": "native_uniform"})).unwrap();
     assert_eq!(reply["construction"], "section_layout", "{reply}");
     assert!(reply["profile_bound_mm"].is_string(), "{reply}");
     assert_eq!(reply["volume_solver"], "parents", "{reply}");
@@ -143,9 +127,10 @@ fn iga_section_layout_maps_selected_brep_faces_to_native_regions() {
     let mappings = reply["face_map"].as_array().expect("face_map array");
     assert_eq!(mappings.len(), expected.len(), "{reply}");
     for name in expected {
-        let mapping = mappings.iter().find(|entry| entry["face"].as_str() == Some(name.as_str())).unwrap_or_else(|| {
-            panic!("selected B-rep face {name} has no IGA mapping: {reply}")
-        });
+        let mapping = mappings
+            .iter()
+            .find(|entry| entry["face"].as_str() == Some(name.as_str()))
+            .unwrap_or_else(|| panic!("selected B-rep face {name} has no IGA mapping: {reply}"));
         assert!(
             mapping["regions"].as_array().is_some_and(|regions| !regions.is_empty()),
             "selected B-rep face {name} maps to no IGA regions: {reply}"
