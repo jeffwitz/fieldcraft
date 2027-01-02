@@ -1,7 +1,7 @@
 # Static analysis on spline volumes
 
 Experimental fork of FieldCraft 0.11.0 at e0652cf. The IGA adapter lives in the personal fork. The spline solver stays in
-[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/73dc33b5e50dbddfc5011b1ff2e44b3f154859b5/tools/column-elasticity).
+[SolidCraftTrivariate](https://github.com/jeffwitz/SolidCraftTrivariate/tree/fb8d2702047244d42596e876c209864b5799d982/tools/column-elasticity).
 
 ## Build in a fresh directory
 
@@ -339,7 +339,7 @@ These tests check named annular pressure surfaces, resultant loads and
 reactions. They do not establish local stress accuracy. A saved study
 retains its design and settings. Reopening it and running Solve needs
 a compatible build. The study has no separate route selector.
-See the [kernel construction and independent checks](https://github.com/jeffwitz/SolidCraftTrivariate/blob/73dc33b5e50dbddfc5011b1ff2e44b3f154859b5/docs/capabilities/solidcraft-column-timeline.md).
+See the [kernel construction and independent checks](https://github.com/jeffwitz/SolidCraftTrivariate/blob/fb8d2702047244d42596e876c209864b5799d982/docs/capabilities/solidcraft-column-timeline.md).
 
 ### Guided studies
 
@@ -523,7 +523,7 @@ the trivariate body against its B-rep and resolve the selected faces.
 ### Sending updates from SolidCraft
 
 Start the paired launcher from the kernel's
-[design handoff](https://github.com/jeffwitz/SolidCraftTrivariate/blob/73dc33b5e50dbddfc5011b1ff2e44b3f154859b5/docs/capabilities/fieldcraft-handoff.md).
+[design handoff](https://github.com/jeffwitz/SolidCraftTrivariate/blob/fb8d2702047244d42596e876c209864b5799d982/docs/capabilities/fieldcraft-handoff.md).
 In **Model** choose **FieldCraft** to open the first study. Define its
 conditions in FieldCraft using the normal face sets. After editing a
 dimension in SolidCraft, send the design again. The same window opens
