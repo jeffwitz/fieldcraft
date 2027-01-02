@@ -7,7 +7,7 @@ use solidcraft_trivariate::{
     json::{Json, parse},
     nurbs_body::WideNurbsBody,
     plane_history::PlaneHistory,
-    section_history::{build_from_history, DEFAULT_PIECE_BUDGET},
+    section_history::{DEFAULT_PIECE_BUDGET, build_from_history},
     section_layout::propose_layered_section,
     section_patches::{
         floor_history::FloorRound,
@@ -209,12 +209,7 @@ pub(super) fn uses_parents(history: &str, resolve: Grading) -> Result<bool> {
     let raw = parse(history).map_err(refused)?;
     let planar_section = matches!(
         resolve,
-        Grading::Uniform
-            | Grading::Clamps
-            | Grading::NativeUniform
-            | Grading::NativeClamps
-            | Grading::NativeEdges
-            | Grading::NativeLoads
+        Grading::Uniform | Grading::Clamps | Grading::NativeUniform | Grading::NativeClamps | Grading::NativeEdges | Grading::NativeLoads
     ) && PlaneHistory::read(&raw).is_ok();
     let native = planar_section || parent_operations(history, resolve)?.is_some();
     if native {
@@ -430,8 +425,7 @@ fn planar_section_body(document: &Json) -> std::result::Result<Option<(WideNurbs
         Err(_) => return Ok(None),
     };
     let input = propose_layered_section(&history).map_err(|error| error.to_string())?;
-    let (built, certificate) =
-        build_from_history(&input, document, DEFAULT_PIECE_BUDGET).map_err(|error| error.to_string())?;
+    let (built, certificate) = build_from_history(&input, document, DEFAULT_PIECE_BUDGET).map_err(|error| error.to_string())?;
     let body = WideNurbsBody::from_json(&built.body.to_json()).map_err(|error| error.to_string())?;
     Ok(Some((body, format!("{:.3e}", certificate.maximum_deviation_mm))))
 }
